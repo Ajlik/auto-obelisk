@@ -1,6 +1,6 @@
 auto.waitFor();
 
-// === НАЧАЛЬНЫЕ НАСТРОЙКИ (можно менять прямо в игре через кнопку "⚙ Настр.") ===
+// === НАЧАЛЬНЫЕ НАСТРОЙКИ ===
 let config = {
     comboRepeats: 5,        // Сколько раз повторять связку Cherry -> Battery -> D20
     magnetClicks: 3,        // Сколько раз кликать по Charge Magnet за один заход
@@ -16,11 +16,14 @@ const COORDS = {
     tabBombs: { x: 1291, y: 2595 },       // Иконка бомбы (над мороженым)
     tabItems: { x: 1291, y: 2792 },       // Иконка мороженого (инвентарь)
 
+    // Переключатель режима стрельбы (Fire Slow / Fast / All)
+    fireModeToggle: { x: 1074, y: 2670 }, // Ваши координаты с последнего скриншота
+
     // Режим Фарма (2-й ряд бомб)
     bombOfPlenty: { x: 497, y: 2502 },    // Бомба изобилия (3-я во 2-м ряду)
     transmuterBomb: { x: 1106, y: 2514 }, // Трансмутационная бомба (7-я во 2-м ряду)
 
-    // Режим Челленджа
+    // Режим Зарядки (бывший Челлендж)
     gemBomb: { x: 193, y: 2333 },         // Gem Bomb (1-я в 1-м ряду)
     cherryBomb: { x: 345, y: 2333 },      // Cherry Bomb (2-я в 1-м ряду)
     batteryBomb: { x: 497, y: 2333 },     // Battery Bomb (3-я в 1-м ряду)
@@ -35,7 +38,7 @@ const COORDS = {
 };
 
 let isPaused = true;
-let currentMode = "FARM"; // "FARM" или "CHALLENGE"
+let currentMode = "FARM"; // "FARM" или "CHARGE"
 
 let savedBrightness = device.getBrightness();
 let savedBrightnessMode = device.getBrightnessMode();
@@ -67,7 +70,7 @@ let window = floaty.window(
 
 window.setPosition(20, 420);
 
-toast("Меню готово (на паузе). Нажмите Старт в игре.");
+toast("Меню готово (на паузе). Старт в режиме: Фарм (Fire Slow).");
 
 function setPauseState(pause) {
     isPaused = pause;
@@ -111,22 +114,35 @@ window.btnToggle.click(() => {
     toast(isPaused ? "Пауза" : "Запуск");
 });
 
+// Переключение режима скрипта + автоматическое переключение Fire Slow / Fire All
 window.btnMode.click(() => {
-    currentMode = (currentMode === "FARM") ? "CHALLENGE" : "FARM";
+    currentMode = (currentMode === "FARM") ? "CHARGE" : "FARM";
     ui.run(() => {
         if (currentMode === "FARM") {
             window.btnMode.setText("💣 Фарм");
             window.btnMode.setBackgroundColor(colors.parseColor("#1565C0"));
-            toast("Режим: Фарм (BoP + Transmuter)");
         } else {
-            window.btnMode.setText("🍒 Челлендж");
+            window.btnMode.setText("⚡ Зарядка");
             window.btnMode.setBackgroundColor(colors.parseColor("#6A1B9A"));
-            toast("Режим: Челлендж");
+        }
+    });
+
+    threads.start(function() {
+        if (currentMode === "CHARGE") {
+            // Переключаем Fire Slow -> Fire Fast -> Fire All (2 клика)
+            safeClick(COORDS.fireModeToggle);
+            sleep(120);
+            safeClick(COORDS.fireModeToggle);
+            toast("Режим: Зарядка (Fire All)");
+        } else {
+            // Переключаем Fire All -> Fire Slow (1 клик)
+            safeClick(COORDS.fireModeToggle);
+            toast("Режим: Фарм (Fire Slow)");
         }
     });
 });
 
-// Окно быстрых настроек прямо поверх игры
+// Окно быстрых настроек
 window.btnSettings.click(() => {
     setPauseState(true);
     threads.start(function() {
@@ -191,11 +207,11 @@ function safeClick(point) {
 }
 
 function fireBomb(bombCoord, times) {
-    if (isPaused || currentMode !== "CHALLENGE") return;
+    if (isPaused || currentMode !== "CHARGE") return;
     safeClick(bombCoord);
     sleep(config.clickDelay + random(0, 20));
     for (let i = 0; i < times; i++) {
-        if (isPaused || currentMode !== "CHALLENGE") return;
+        if (isPaused || currentMode !== "CHARGE") return;
         safeClick(COORDS.actionButton);
         sleep(config.clickDelay + random(0, 20));
     }
@@ -203,20 +219,20 @@ function fireBomb(bombCoord, times) {
 
 function dropGemAndInfinity() {
     fireBomb(COORDS.gemBomb, config.shotsPerBomb);
-    if (isPaused || currentMode !== "CHALLENGE") return;
+    if (isPaused || currentMode !== "CHARGE") return;
     fireBomb(COORDS.infinityBomb, config.shotsPerBomb);
 }
 
 function useMagnetAndReturn() {
-    if (isPaused || currentMode !== "CHALLENGE") return;
+    if (isPaused || currentMode !== "CHARGE") return;
     safeClick(COORDS.tabItems);
     sleep(250);
-    if (isPaused || currentMode !== "CHALLENGE") return;
+    if (isPaused || currentMode !== "CHARGE") return;
 
     safeClick(COORDS.chargeMagnet);
     sleep(150);
     for (let i = 0; i < config.magnetClicks; i++) {
-        if (isPaused || currentMode !== "CHALLENGE") return;
+        if (isPaused || currentMode !== "CHARGE") return;
         safeClick(COORDS.actionButton);
         sleep(130);
     }
@@ -250,22 +266,21 @@ threads.start(function() {
         } else {
             // 1. Выкидываем Gem и Infinity в начале цикла
             dropGemAndInfinity();
-            if (isPaused || currentMode !== "CHALLENGE") continue;
+            if (isPaused || currentMode !== "CHARGE") continue;
 
             // 2. Повторяем связку Cherry -> Battery -> D20
             for (let r = 0; r < config.comboRepeats; r++) {
-                if (isPaused || currentMode !== "CHALLENGE") break;
-                fireBomb(COORDS.cherryBomb, config.shotsPerBomb);
-                fireBomb(COORDS.batteryBomb, config.shotsPerBomb);
-                fireBomb(COORDS.d20Bomb, config.shotsPerBomb);
-            }
-            if (isPaused || currentMode !== "CHALLENGE") continue;
 
-            // 3. Ещё раз выкидываем накопившиеся Gem и Infinity перед походом в инвентарь
-            dropGemAndInfinity();
-            if (isPaused || currentMode !== "CHALLENGE") continue;
-
-            // 4. Заходим в мороженое, используем Charge Magnet 3 раза и возвращаемся в бомбы
+if (isPaused || currentMode !== "CHARGE") break;
+fireBomb(COORDS.cherryBomb, config.shotsPerBomb);
+fireBomb(COORDS.batteryBomb, config.shotsPerBomb);
+fireBomb(COORDS.d20Bomb, config.shotsPerBomb);
+}
+if (isPaused || currentMode !== "CHARGE") continue;
+// 3. Ещё раз выкидываем накопившиеся Gem и Infinity перед походом в инвентарь
+dropGemAndInfinity();
+if (isPaused || currentMode !== "CHARGE") continue;
+// 4. Заходим в мороженое, используем Charge Magnet 3 раза и возвращаемся в бомбы
 useMagnetAndReturn();
 sleep(200 + random(0, 50));
 }
