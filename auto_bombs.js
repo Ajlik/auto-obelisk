@@ -1,4 +1,4 @@
-// авто бомбы v 2.3 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.3.1 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -34,12 +34,13 @@ const DEFAULT_SETTINGS = {
     batteryGuardEnabled: true,
     batteryMinPercent: 15,
     sleepTimerMinutes: 0,
-    // v 2.3: Настройки Ивента
+    // Ивент
     eventCollectOres: true,
-    eventOreSwipeMode: false,         // false = умный тап по занятым слотам, true = свайп
+    eventOreSwipeMode: false,
     eventCatchSnowflakes: true,
+    eventAutoCollapseSeasonal: true,  // v 2.3.1: авто-сворачивание верхнего окна Seasonal
     eventLoopDelayMs: 250,
-    eventHybridBombMinutes: 0         // 0 = только Ивент; >0 = каждые N мин выходить на сброс бомб + жука
+    eventHybridBombMinutes: 0
 };
 
 function cloneSettings(src) {
@@ -184,7 +185,6 @@ const COORDS = {
     lootbugBuyChecked: { x: 621, y: 1410 },
     lootbugCloseBotX: { x: 719, y: 2944 },
     lootbugCloseTopX: { x: 1237, y: 693 },
-    // v 2.3: Ивент (1440x3120)
     eventButton: { x: 1340, y: 1905 },
     eventCloseX: { x: 892, y: 2964 },
     eventTabFight: { x: 144, y: 2770 },
@@ -198,7 +198,7 @@ let autoPhase = "FARM";
 let autoFarmElapsedMs = 0;
 let autoChargeDone = 0;
 
-let eventHybridPhase = "EVENT"; // Внутри EVENT при гибриде: "EVENT" | "CHARGE"
+let eventHybridPhase = "EVENT";
 let eventElapsedMs = 0;
 let eventChargeDone = 0;
 
@@ -223,6 +223,7 @@ let stats = {
 let lastFreebieCheck = 0;
 let lastLootbugCheck = 0;
 let lastFireSyncCheck = 0;
+let lastSeasonalToggleMs = 0;
 let lastLifetimeSaveMs = Date.now();
 
 // ======================== OLED-ШТОРКА ========================
@@ -297,7 +298,7 @@ let window = floaty.window(
         <!-- Полный HUD -->
         <vertical id="panelExpanded" w="142dp">
             <horizontal gravity="center_vertical" marginBottom="6dp">
-                <text id="dragHandle" text="⠿ v 2.3" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
+                <text id="dragHandle" text="⠿ v 2.3.1" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
                 <button id="btnCurtain" text="🌑" textSize="11sp" textColor="#FFFFFF" w="28dp" h="24dp" padding="0dp" marginRight="4dp"/>
                 <button id="btnCollapse" text="➖" textSize="10sp" textColor="#E2E8F0" w="28dp" h="24dp" padding="0dp"/>
             </horizontal>
@@ -555,7 +556,7 @@ window.btnPillCurtain.click(toggleOledCurtainQuick);
 updateCurtainButtonUI();
 updateModeButtonUI();
 setPauseState(true);
-toast("авто бомбы v 2.3 готовы (на паузе).");
+toast("авто бомбы v 2.3.1 готовы (на паузе).");
 
 // ======================== БЕЗОПАСНОСТЬ, БАТАРЕЯ И КЛИКИ ========================
 
@@ -768,12 +769,13 @@ function openEventSettings() {
         let choice = dialogs.select("🎄 Настройки Ивента", [
             "⛏ Собирать руды на поле: " + (config.eventCollectOres ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Добывает ивентовые руды слева и справа от тропинки",
             "👆 Способ добычи руды: " + methodLabel + "\n   ↳ Умный тап бьёт только занятые слоты; свайп проводит по всем",
-            "❄ Ловить снежинки: " + (config.eventCatchSnowflakes ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Сканирует поле на белые, золотые и цветные снежинки",
+            "❄ Ловить снежинки: " + (config.eventCatchSnowflakes ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Сканирует поле на белые, золотые и голубые снежинки",
+            "📌 Сворачивать окно Seasonal: " + (config.eventAutoCollapseSeasonal ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Закрывает верхний список, если он перекрывает поле",
             "💣 Гибридный сброс бомб: " + hybridLabel + "\n   ↳ Раз в N мин выходит из Ивента, бьёт жука, делает Зарядку и назад",
             "⏱ Пауза между проходами поля: " + config.eventLoopDelayMs + " мс\n   ↳ Как часто сканировать поле Ивента (обычно 200–350 мс)",
             "⬅ Назад"
         ]);
-        if (choice === -1 || choice === 5) break;
+        if (choice === -1 || choice === 6) break;
 
         if (choice === 0) {
             config.eventCollectOres = !config.eventCollectOres;
@@ -785,6 +787,9 @@ function openEventSettings() {
             config.eventCatchSnowflakes = !config.eventCatchSnowflakes;
             syncConfigToActiveProfile();
         } else if (choice === 3) {
+            config.eventAutoCollapseSeasonal = !config.eventAutoCollapseSeasonal;
+            syncConfigToActiveProfile();
+        } else if (choice === 4) {
             let hVal = dialogs.rawInput("Гибридный сброс бомб (мин)\n(0 = сидеть только в Ивенте, например 15 = каждые 15 мин сбрасывать бомбы):", String(config.eventHybridBombMinutes));
             if (hVal !== null && !isNaN(parseInt(hVal)) && parseInt(hVal) >= 0) {
                 config.eventHybridBombMinutes = parseInt(hVal);
@@ -792,7 +797,7 @@ function openEventSettings() {
                 syncConfigToActiveProfile();
                 updateTelemetryUI();
             }
-        } else if (choice === 4) {
+        } else if (choice === 5) {
             let dVal = dialogs.rawInput("Пауза между проходами поля Ивента (мс)\n(Минимум 100 мс):", String(config.eventLoopDelayMs));
             if (dVal !== null && !isNaN(parseInt(dVal)) && parseInt(dVal) >= 100) {
                 config.eventLoopDelayMs = parseInt(dVal);
@@ -1113,7 +1118,7 @@ function openStatsAndResetMenu() {
 
 function openSettingsRoot() {
     while (true) {
-        let choice = dialogs.select("⚙ Настройки (v 2.3)", [
+        let choice = dialogs.select("⚙ Настройки (v 2.3.1)", [
             "🎛 Профили (активен: " + activeProfile.name + ")\n   ↳ Выбор, создание и редактирование пресетов",
             "🎄 Ивент (руды и снежинки)\n   ↳ Сбор руд на поле, ловля снежинок, гибрид с бомбами",
             "💣 Фарм и Зарядка\n   ↳ Цель Cherry, повторы, выстрелы, магнит, задержки",
@@ -1193,7 +1198,7 @@ function captureCleanScreen() {
     if (needUnhide) {
         curtainTempHiddenDepth++;
         setCurtainVisible(false);
-        sleep(100);
+        sleep(160);
     }
     let img = safeCapture();
     if (needUnhide) {
@@ -1208,7 +1213,7 @@ function withCurtainHidden(fn) {
     curtainTempHiddenDepth++;
     if (wasShown && curtainTempHiddenDepth === 1) {
         setCurtainVisible(false);
-        sleep(100);
+        sleep(160);
     }
     try {
         return fn();
@@ -1230,6 +1235,11 @@ function isWhitePixel(c) {
 
 function isDarkPixel(c) {
     return colors.red(c) < 35 && colors.green(c) < 35 && colors.blue(c) < 35;
+}
+
+function isCharcoalDropdownPixel(c) {
+    let r = colors.red(c), g = colors.green(c), b = colors.blue(c);
+    return r >= 15 && r <= 45 && g >= 15 && g <= 45 && b >= 20 && b <= 55;
 }
 
 function isBombTabOpen(img) {
@@ -1360,7 +1370,6 @@ function checkWatchdog() {
             return true;
         }
 
-        // Если случайно открыт экран Ивента — выходим по X
         if (isEventOpen(curImg)) {
             safeClick(COORDS.eventCloseX);
             sleep(420);
@@ -1476,7 +1485,7 @@ function hasFreebieBadge(img) {
 
 function isShopOpen(img) {
     if (!img) return false;
-    if (isEventOpen(img)) return false; // У Ивента тоже есть крестик в (892, 2964)
+    if (isEventOpen(img)) return false;
     return isWhitePixel(images.pixel(img, COORDS.shopCloseX.x, COORDS.shopCloseX.y)) &&
            isRedButtonPixel(images.pixel(img, 845, COORDS.shopCloseX.y));
 }
@@ -1561,7 +1570,7 @@ function checkAndClaimFreebies() {
     });
 }
 
-// ======================== v 2.3: ИВЕНТ ========================
+// ======================== v 2.3.1: ИВЕНТ ========================
 
 function isEventOpen(img) {
     if (!img) return false;
@@ -1580,11 +1589,19 @@ function isEventFightTabOpen(img) {
 }
 
 function isEventSeasonalExpanded(img) {
-    if (!img) return false;
-    let xs = [500, 720, 900];
-    for (let i = 0; i < xs.length; i++) {
-        let c = images.pixel(img, xs[i], 1100);
-        if (colors.red(c) >= 50 || colors.green(c) >= 50 || colors.blue(c) >= 55) {
+    if (!isEventOpen(img) || !isEventFightTabOpen(img)) return false;
+    // Красная кнопка стрелки должна быть видна на экране
+    if (!isRedButtonPixel(images.pixel(img, 1220, 628))) return false;
+    // Полоса Wave (y=755) и центр поля (y=1100) должны быть тёмно-серым фоном #191821 (не 0,0,0 и не сиреневым!)
+    let checkPoints = [
+        { x: 600, y: 755 },
+        { x: 800, y: 755 },
+        { x: 500, y: 1100 },
+        { x: 720, y: 1100 },
+        { x: 900, y: 1100 }
+    ];
+    for (let i = 0; i < checkPoints.length; i++) {
+        if (!isCharcoalDropdownPixel(images.pixel(img, checkPoints[i].x, checkPoints[i].y))) {
             return false;
         }
     }
@@ -1596,7 +1613,6 @@ function ensureInsideEvent() {
     if (!img) return false;
 
     if (!isEventOpen(img)) {
-        // Если открыты мешающие окна — закроем перед входом в Ивент
         if (handleOpenLootbugPopup()) { sleep(250); }
         img = captureCleanScreen();
         if (isShopOpen(img)) {
@@ -1606,7 +1622,7 @@ function ensureInsideEvent() {
         }
         if (!isEventOpen(img)) {
             if (!safeClick(COORDS.eventButton)) return false;
-            sleep(600);
+            sleep(650);
             img = captureCleanScreen();
         }
     }
@@ -1625,13 +1641,8 @@ function ensureInsideEvent() {
 
     if (!isEventFightTabOpen(img)) {
         safeClick(COORDS.eventTabFight);
-        sleep(350);
+        sleep(400);
         img = captureCleanScreen();
-    }
-
-    if (isEventSeasonalExpanded(img)) {
-        safeClick(COORDS.eventSeasonalToggle);
-        sleep(300);
     }
 
     return isEventOpen(img) && isEventFightTabOpen(img);
@@ -1660,9 +1671,9 @@ function hasEventOreAt(img, cx, cy) {
 
 function isSnowflakePixel(c) {
     let r = colors.red(c), g = colors.green(c), b = colors.blue(c);
-    if (r > 242 && g > 242 && b > 242) return true;       // Белый центр снежинки
-    if (r > 235 && g > 195 && b < 90) return true;        // Золотая снежинка
-    if (r < 120 && g > 220 && b > 240) return true;       // Голубая / ледяная снежинка
+    if (r > 242 && g > 242 && b > 242) return true;
+    if (r > 235 && g > 195 && b < 90) return true;
+    if (r < 120 && g > 220 && b > 240) return true;
     return false;
 }
 
@@ -1676,7 +1687,7 @@ function findSnowflakeHits(img) {
                 let tooClose = false;
                 for (let k = 0; k < hits.length; k++) {
                     let dx = x - hits[k].x, dy = y - hits[k].y;
-                    if (dx * dx + dy * dy <= 8100) { // 90px
+                    if (dx * dx + dy * dy <= 8100) {
                         tooClose = true;
                         break;
                     }
@@ -1692,7 +1703,22 @@ function findSnowflakeHits(img) {
 }
 
 function runEventFarmStep() {
-    if (!ensureInsideEvent()) return;
+    let img = captureCleanScreen();
+    if (!img || !isEventOpen(img) || !isEventFightTabOpen(img)) {
+        if (!ensureInsideEvent()) return;
+        img = captureCleanScreen();
+        if (!img || !isEventOpen(img) || !isEventFightTabOpen(img)) return;
+    }
+
+    if (config.eventAutoCollapseSeasonal &&
+        (Date.now() - lastSeasonalToggleMs > 2500) &&
+        isEventSeasonalExpanded(img)) {
+        lastSeasonalToggleMs = Date.now();
+        safeClick(COORDS.eventSeasonalToggle);
+        sleep(350);
+        return;
+    }
+
     if (isPaused) return;
 
     if (config.eventOreSwipeMode && config.eventCollectOres) {
@@ -1705,10 +1731,6 @@ function runEventFarmStep() {
         lifetimeStats.eventOres += 2;
     }
 
-    let img = captureCleanScreen();
-    if (!img || !isEventOpen(img) || !isEventFightTabOpen(img)) return;
-
-    // Умный сбор руд по 22 фиксированным слотам
     if (config.eventCollectOres && !config.eventOreSwipeMode) {
         let cols = [360, 1080];
         for (let ci = 0; ci < cols.length; ci++) {
@@ -1726,7 +1748,6 @@ function runEventFarmStep() {
         }
     }
 
-    // Ловля снежинок на центральном поле
     if (config.eventCatchSnowflakes && !isPaused) {
         let flakes = findSnowflakeHits(img);
         for (let i = 0; i < flakes.length; i++) {
