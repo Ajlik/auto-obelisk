@@ -1,4 +1,4 @@
-// авто бомбы v 2.6.2 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.6.3 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.6.2";
+const APP_VERSION = "v 2.6.3";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -47,7 +47,8 @@ const DEFAULT_SETTINGS = {
     magnetClicks: 3,
     shotsPerBomb: 1,
     floorRespawnDelay: 400,
-    clickDelay: 110,
+    farmSwitchDelayMs: 40,            // v 2.6.3: быстрая задержка между Transmuter и Plenty в Фарме
+    clickDelay: 110,                  // Задержка кликов в Зарядке
     farmFinishOresEnabled: true,
     farmFinishMode: "PORTAL",         // "PORTAL" | "FIXED"
     farmFinishFixedTaps: 6,
@@ -73,6 +74,7 @@ const DEFAULT_SETTINGS = {
     sleepTimerMinutes: 0,
     eventCollectOres: true,
     eventOreSwipeMode: false,
+    eventOreHoldMs: 100,              // v 2.6.3: длительность нажатия на руду в Ивенте (мс)
     eventCatchSnowflakes: true,
     eventAutoCollapseSeasonal: true,
     eventLoopDelayMs: 250,
@@ -339,7 +341,7 @@ const Screen = (function() {
 })();
 
 // ============================================================================
-// 4. ВЕРХНЯЯ ПАНЕЛЬ HUD С ВЫРЕЗОМ ПОД КАМЕРУ (Hud — floaty.rawWindow)
+// 4. ВЕРХНЯЯ ПАНЕЛЬ HUD С ВЫРЕЗОМ ПОД КАМЕРУ (Hud)
 // ============================================================================
 
 function formatDuration(secFloat) {
@@ -649,17 +651,14 @@ const Vision = (function() {
         return false;
     }
 
-    // v 2.6.2: надёжное распознавание экрана Ивента (без хрупких 1px точек)
     function isEventOpen(img) {
         if (!img) return false;
         if (!isWhite(images.pixel(img, COORDS.eventCloseX.x, COORDS.eventCloseX.y)) ||
             !isRed(images.pixel(img, 845, COORDS.eventCloseX.y))) {
             return false;
         }
-        // Красная иконка Training (20x20 красный круг)
         if (!isRed(images.pixel(img, 720, 2770))) return false;
 
-        // 5 тёмных плашек подписей вкладок Ивента на y=2830 (в Магазине их не бывает)
         const tabLabelXs = [80, 368, 656, 944, 1232];
         let darkTabs = 0;
         for (let i = 0; i < tabLabelXs.length; i++) {
@@ -668,8 +667,18 @@ const Vision = (function() {
         return darkTabs >= 4;
     }
 
+    // v 2.6.3: определяем вкладку Fight по её затемнению (выбранная вкладка <= 165, невыбранная >= 220)
     function isEventFightOpen(img) {
-        return !!img && isDark(images.pixel(img, 720, 2315)) && isDark(images.pixel(img, 720, 793));
+        if (!img) return false;
+        let maxVal = 0;
+        for (let y = 2740; y <= 2795; y += 11) {
+            for (let x = 115; x <= 175; x += 12) {
+                let c = images.pixel(img, x, y);
+                let m = Math.max(colors.red(c), colors.green(c), colors.blue(c));
+                if (m > maxVal) maxVal = m;
+            }
+        }
+        return maxVal <= 165;
     }
 
     function isEventSeasonalExpanded(img) {
@@ -692,7 +701,6 @@ const Vision = (function() {
 
     function isShopOpen(img) {
         if (!img || isEventOpen(img)) return false;
-        // В Магазине есть нижний X (892, 2964), но нет красной иконки Training (720, 2770)
         if (isRed(images.pixel(img, 720, 2770))) return false;
         return isWhite(images.pixel(img, COORDS.shopCloseX.x, COORDS.shopCloseX.y)) &&
                isRed(images.pixel(img, 845, COORDS.shopCloseX.y));
@@ -1075,12 +1083,14 @@ const Runners = (function() {
         }
         if (state.isPaused) return;
 
+        // v 2.6.3: отдельная быстрая задержка между Transmuter и Bomb of Plenty
+        let d = Math.max(20, config.farmSwitchDelayMs);
         if (!safeClick(COORDS.transmuterBomb)) return;
-        sleep(config.clickDelay + random(0, 20));
+        sleep(d + random(0, 10));
         if (state.isPaused || !safeClick(COORDS.actionButton)) return;
-        sleep(config.clickDelay + random(0, 20));
+        sleep(d + random(0, 10));
         if (state.isPaused || !safeClick(COORDS.bombOfPlenty)) return;
-        sleep(config.clickDelay + random(0, 20));
+        sleep(d + random(0, 10));
         if (state.isPaused || !safeClick(COORDS.actionButton)) return;
 
         state.stats.farmThrows++;
@@ -1178,7 +1188,6 @@ const Runners = (function() {
     }
 
     function runEventStep() {
-        // Если включена шторка и режим свайпа — сначала гарантируем вход в Ивент (раз в 15с)
         if (config.oledCurtainEnabled && config.eventOreSwipeMode && config.eventCollectOres) {
             if (Date.now() - state.lastEventVerifiedMs > 15000) {
                 if (!ensureInsideEvent()) return;
@@ -1227,10 +1236,16 @@ const Runners = (function() {
                         if (state.isPaused) return;
                         let cy = 862 + r * 138;
                         if (Vision.hasEventOreAt(img, cols[ci], cy)) {
-                            if (!safeClick({ x: cols[ci], y: cy })) return;
+                            if (config.eventOreHoldMs > 55) {
+                                if (!Engine.isGameForeground(true)) return;
+                                press(cols[ci] + random(-5, 5), cy + random(-5, 5), config.eventOreHoldMs);
+                                sleep(25);
+                            } else {
+                                if (!safeClick({ x: cols[ci], y: cy })) return;
+                                sleep(45);
+                            }
                             state.stats.eventOres++;
                             lifetimeStats.eventOres++;
-                            sleep(45);
                         }
                     }
                 }
@@ -1386,6 +1401,10 @@ const Menus = (function() {
 
     const ALL_SETTINGS = [
         // --- Фарм ---
+        { cat: "FARM", kw: "задержка переключение трансмут изобилие бомб", label: () => "⚡ Задержка между бомбами: " + config.farmSwitchDelayMs + " мс",
+          action: (bc) => promptInt(bc, "Задержка между Transmuter и Plenty (мс, 20–200)", "farmSwitchDelayMs", 20, 200) },
+        { cat: "FARM", kw: "пауза этажа возрождение", label: () => "⏱ Пауза этажа (после бросков): " + config.floorRespawnDelay + " мс",
+          action: (bc) => promptInt(bc, "Пауза этажа (мс)", "floorRespawnDelay", 0) },
         { cat: "FARM", kw: "кирка добивать руду", label: () => "⛏ Добивать руду киркой: " + (config.farmFinishOresEnabled ? "ВКЛ" : "ВЫКЛ"),
           action: () => toggleKey("farmFinishOresEnabled") },
         { cat: "FARM", kw: "метод порталы фикс", label: () => "⚙ Метод добивания: " + (config.farmFinishMode === "FIXED" ? "🔨 Фикс. удары" : "🔮 По порталам"),
@@ -1404,8 +1423,6 @@ const Menus = (function() {
               else if (sub === 1) promptInt(bc, "Лимит на этаж (сек)", "farmFinishMaxSec", 1, 30);
               else if (sub === 2) promptInt(bc, "Пауза ударов (мс)", "farmFinishTapDelayMs", 30, 300);
           } },
-        { cat: "FARM", kw: "пауза этажа возрождение задержка", label: () => "⏱ Пауза этажа (Фарм): " + config.floorRespawnDelay + " мс",
-          action: (bc) => promptInt(bc, "Пауза этажа (мс)", "floorRespawnDelay", 0) },
 
         // --- Зарядка и Авто-цикл ---
         { cat: "CHARGE", kw: "черри цель battery gem d20", label: () => "🍒 Цель Cherry Bomb: " + cherryLabel(),
@@ -1439,6 +1456,8 @@ const Menus = (function() {
           action: () => toggleKey("eventCollectOres") },
         { cat: "EVENT", kw: "ивент способ свайп тап", label: () => "👆 Способ добычи: " + (config.eventOreSwipeMode ? "Свайп" : "Умный тап (CV)"),
           action: () => toggleKey("eventOreSwipeMode") },
+        { cat: "EVENT", kw: "ивент удержание зажатие руда", label: () => "✋ Удержание на руде: " + config.eventOreHoldMs + " мс",
+          action: (bc) => promptInt(bc, "Длительность нажатия на руду Ивента (мс, 40–300)", "eventOreHoldMs", 40, 300) },
         { cat: "EVENT", kw: "ивент снежинки ловить", label: () => "❄ Ловить снежинки: " + (config.eventCatchSnowflakes ? "ВКЛ" : "ВЫКЛ"),
           action: () => toggleKey("eventCatchSnowflakes") },
         { cat: "EVENT", kw: "ивент seasonal сворачивать", label: () => "📌 Сворачивать Seasonal: " + (config.eventAutoCollapseSeasonal ? "ВКЛ" : "ВЫКЛ"),
