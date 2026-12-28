@@ -1,6 +1,5 @@
 // Игровая логика и циклы действий (Runners)
 
-const C = require("./constants.js");
 const state = require("./state.js");
 const StorageMod = require("./storage.js");
 const config = StorageMod.config;
@@ -10,13 +9,17 @@ const Screen = require("./screen.js");
 const DebugOverlay = require("./debug.js");
 const Vision = require("./vision.js");
 const Engine = require("./engine.js");
+const Device = require("./device.js");
 
 const Runners = (function() {
-    const COORDS = C.COORDS;
     const h = createHumanizer(config);
 
+    function coords() {
+        return Device.getCoords();
+    }
+
     function tapPoint(x, y, holdOverrideMs, label, ignorePause, jitter) {
-        if (!ignorePause && state.isPaused) return false;
+        if (!ignorePause && (state.isPaused || state.isCalibrating)) return false;
         if (!Engine.isGameForeground(!ignorePause, false)) return false;
         let rx = h.coord(x, jitter);
         let ry = h.coord(y, jitter);
@@ -35,7 +38,7 @@ const Runners = (function() {
     }
 
     function safeClick(pt, ignorePause, label, holdOverrideMs) {
-        return tapPoint(pt.x, pt.y, holdOverrideMs, label, ignorePause, config.tapJitterPx);
+        return tapPoint(pt.x, pt.y, holdOverrideMs, label, ignorePause, Device.scaleLen(config.tapJitterPx));
     }
 
     function rawPress(x, y, ms, label, jitter) {
@@ -51,25 +54,27 @@ const Runners = (function() {
     }
 
     function rawSwipe(x1, y1, x2, y2, ms, label) {
+        let jit = Device.scaleLen(5);
         if (state.debugDryRun) {
             DebugOverlay.recordClick(x1, y1, label || "Свайп", true);
             return true;
         }
         DebugOverlay.recordClick(x1, y1, label || "Свайп", false);
-        swipe(x1 + random(-5, 5), y1 + random(-5, 5), x2 + random(-5, 5), y2 + random(-5, 5), h.ms(ms, 120));
+        swipe(x1 + random(-jit, jit), y1 + random(-jit, jit), x2 + random(-jit, jit), y2 + random(-jit, jit), h.ms(ms, 120));
         return true;
     }
 
     function handleLootbugInside(rawCapture, curImg) {
         if (!Vision.isLootbugOpen(curImg)) return curImg;
         if (state.debugDryRun) return curImg;
+        let cd = coords();
 
         let bought = false;
         if (config.lootbugBuyChecked) {
             let tries = Math.max(1, config.lootbugBuyRetries || 3);
             for (let t = 0; t < tries && !state.isPaused; t++) {
                 if (!Vision.isLootbugOpen(curImg) || !Vision.isBuyCheckedActive(curImg)) break;
-                safeClick(COORDS.lootbugBuyChecked, false, "BuyChecked");
+                safeClick(cd.lootbugBuyChecked, false, "BuyChecked");
                 sleep(h.ms(360, 260));
                 curImg = rawCapture();
                 if (!curImg) break;
@@ -81,7 +86,7 @@ const Runners = (function() {
         }
 
         for (let c = 0; c < 2 && Vision.isLootbugOpen(curImg) && !state.isPaused; c++) {
-            safeClick(COORDS.lootbugCloseBotX, false, "Закр.Жука");
+            safeClick(cd.lootbugCloseBotX, false, "Закр.Жука");
             sleep(h.ms(280, 200));
             curImg = rawCapture();
         }
@@ -98,24 +103,31 @@ const Runners = (function() {
 
     function handleFreebiesInside(rawCapture, curImg) {
         if (!Vision.hasFreebieBadge(curImg) || state.debugDryRun) return curImg;
+        let cd = coords();
 
         if (!Vision.isShopOpen(curImg)) {
             toast("🎁 Найден Freebie! Открываю магазин...");
-            if (!safeClick(COORDS.shopButton, false, "Магазин")) return curImg;
+            if (!safeClick(cd.shopButton, false, "Магазин")) return curImg;
             sleep(h.ms(500, 350));
             curImg = rawCapture();
         }
 
+        let scrollX = Device.mapX(720);
+        let yLow = Device.mapY(2000, "CENTER");
+        let yHigh = Device.mapY(850, "CENTER");
+        let yHighUp = Device.mapY(900, "CENTER");
+        let yLowUp = Device.mapY(2100, "CENTER");
+
         let claimPos = Vision.findClaimButton(curImg);
         for (let i = 0; i < 4 && !claimPos && !state.isPaused; i++) {
             if (!Engine.isGameForeground(true, true)) return curImg;
-            rawSwipe(720, 2000, 720, 850, 320, "Скролл вниз");
+            rawSwipe(scrollX, yLow, scrollX, yHigh, 320, "Скролл вниз");
             sleep(h.ms(380, 260));
             claimPos = Vision.findClaimButton(rawCapture());
         }
         for (let i = 0; i < 6 && !claimPos && !state.isPaused; i++) {
             if (!Engine.isGameForeground(true, true)) return curImg;
-            rawSwipe(720, 900, 720, 2100, 320, "Скролл вверх");
+            rawSwipe(scrollX, yHighUp, scrollX, yLowUp, 320, "Скролл вверх");
             sleep(h.ms(380, 260));
             claimPos = Vision.findClaimButton(rawCapture());
         }
@@ -132,7 +144,7 @@ const Runners = (function() {
 
         curImg = rawCapture();
         for (let c = 0; c < 2 && Vision.isShopOpen(curImg) && !state.isPaused; c++) {
-            safeClick(COORDS.shopCloseX, false, "Закр.Маг");
+            safeClick(cd.shopCloseX, false, "Закр.Маг");
             sleep(h.ms(380, 260));
             curImg = rawCapture();
         }
@@ -140,12 +152,13 @@ const Runners = (function() {
     }
 
     function runUnifiedCheck(wantedFireMode, doLootbug, doFreebie, ignorePause, allowWatchdog) {
-        if (!ignorePause && state.isPaused) return true;
+        if (!ignorePause && (state.isPaused || state.isCalibrating)) return true;
         if (!Engine.isGameForeground(!ignorePause, true)) return false;
+        let cd = coords();
 
         if (doLootbug) {
             state.lastLootbugCheck = Date.now();
-            tapPoint(COORDS.lootbugSpot.x, COORDS.lootbugSpot.y, config.tapHoldMs, "Поиск жука", ignorePause, 8);
+            tapPoint(cd.lootbugSpot.x, cd.lootbugSpot.y, config.tapHoldMs, "Поиск жука", ignorePause, Device.scaleLen(8));
             if (!state.debugDryRun) sleep(h.ms(300, 220));
         }
 
@@ -164,8 +177,8 @@ const Runners = (function() {
 
             if (allowWatchdog !== false && config.watchdogEnabled && !state.debugDryRun) {
                 if (!Vision.isBombTabOpen(img)) {
-                    if (Vision.isEventOpen(img))      { safeClick(COORDS.eventCloseX, ignorePause, "Закр.Ивент"); sleep(400); }
-                    else if (Vision.isShopOpen(img))  { safeClick(COORDS.shopCloseX, ignorePause, "Закр.Маг");    sleep(420); }
+                    if (Vision.isEventOpen(img))      { safeClick(cd.eventCloseX, ignorePause, "Закр.Ивент"); sleep(400); }
+                    else if (Vision.isShopOpen(img))  { safeClick(cd.shopCloseX, ignorePause, "Закр.Маг");    sleep(420); }
                     else {
                         let xBtn = Vision.findAnyCloseX(img);
                         if (xBtn) {
@@ -173,7 +186,7 @@ const Runners = (function() {
                             safeClick(xBtn, ignorePause, "Закр.Х");
                             sleep(420);
                         } else {
-                            safeClick(COORDS.tabBombs, ignorePause, "TabBombs");
+                            safeClick(cd.tabBombs, ignorePause, "TabBombs");
                             sleep(350);
                         }
                     }
@@ -193,7 +206,7 @@ const Runners = (function() {
 
             if (wantedFireMode && !state.debugDryRun) {
                 if (!Vision.isBombTabOpen(img)) {
-                    safeClick(COORDS.tabBombs, ignorePause, "TabBombs");
+                    safeClick(cd.tabBombs, ignorePause, "TabBombs");
                     sleep(250);
                     img = rawCapture();
                 }
@@ -203,7 +216,7 @@ const Runners = (function() {
                         okFire = true;
                         break;
                     }
-                    if (!safeClick(COORDS.fireModeToggle, ignorePause, "FireToggle")) break;
+                    if (!safeClick(cd.fireModeToggle, ignorePause, "FireToggle")) break;
                     sleep(180);
                     img = rawCapture();
                     if (!img) break;
@@ -235,18 +248,19 @@ const Runners = (function() {
 
     function fireBomb(coord, times, label) {
         if (state.isPaused || !isChargeActive()) return false;
+        let cd = coords();
         if (!safeClick(coord, false, label)) return false;
         sleep(h.ms(config.clickDelay, 20));
         if (config.chargeFireHoldEnabled) {
             if (state.isPaused || !isChargeActive()) return false;
             if (!Engine.isGameForeground(true, false)) return false;
-            rawPress(COORDS.actionButton.x, COORDS.actionButton.y, config.chargeFireHoldMs, "Заж.Огня", config.tapJitterPx);
+            rawPress(cd.actionButton.x, cd.actionButton.y, config.chargeFireHoldMs, "Заж.Огня", Device.scaleLen(config.tapJitterPx));
             sleep(h.ms(config.clickDelay, 20));
             return true;
         }
         for (let i = 0; i < times; i++) {
             if (state.isPaused || !isChargeActive()) return false;
-            if (!safeClick(COORDS.actionButton, false, "Выстрел")) return false;
+            if (!safeClick(cd.actionButton, false, "Выстрел")) return false;
             sleep(h.ms(config.clickDelay, 20));
         }
         return true;
@@ -254,16 +268,18 @@ const Runners = (function() {
 
     function finishOres() {
         if (!config.farmFinishOresEnabled || state.isPaused) return;
+        let cd = coords();
+        let mineJit = Device.scaleLen(22);
         if (config.farmFinishMode === "HOLD") {
             if (!Engine.isGameForeground(true, false)) return;
-            rawPress(COORDS.mineCenter.x, COORDS.mineCenter.y, config.farmFinishHoldMs, "Кирка (удерж.)", 22);
+            rawPress(cd.mineCenter.x, cd.mineCenter.y, config.farmFinishHoldMs, "Кирка (удерж.)", mineJit);
             state.stats.farmFinished++;
             lifetimeStats.farmFinished++;
             return;
         }
         let taps = Math.max(1, config.farmFinishFixedTaps);
         for (let k = 0; k < taps && !state.isPaused; k++) {
-            if (!tapPoint(COORDS.mineCenter.x, COORDS.mineCenter.y, config.farmTapHoldMs, "Кирка", false, 22)) return;
+            if (!tapPoint(cd.mineCenter.x, cd.mineCenter.y, config.farmTapHoldMs, "Кирка", false, mineJit)) return;
             if (config.farmFinishTapDelayMs > 0) sleep(h.ms(config.farmFinishTapDelayMs, 0));
         }
         state.stats.farmFinished++;
@@ -285,25 +301,26 @@ const Runners = (function() {
         if (needSync || needLootbug || needFreebie) {
             if (!runUnifiedCheck("SLOW", needLootbug, needFreebie, false, true)) return;
         }
-        if (state.isPaused) return;
+        if (state.isPaused || state.isCalibrating) return;
+        let cd = coords();
 
         if (state.debugDryRun) {
-            tapPoint(COORDS.transmuterBomb.x, COORDS.transmuterBomb.y, config.farmTapHoldMs, "Transmuter");
+            tapPoint(cd.transmuterBomb.x, cd.transmuterBomb.y, config.farmTapHoldMs, "Transmuter");
             sleep(140);
-            tapPoint(COORDS.bombOfPlenty.x, COORDS.bombOfPlenty.y, config.farmTapHoldMs, "Plenty");
+            tapPoint(cd.bombOfPlenty.x, cd.bombOfPlenty.y, config.farmTapHoldMs, "Plenty");
             sleep(400);
             return;
         }
 
         let d = Math.max(0, config.farmSwitchDelayMs);
         let fastHold = config.farmTapHoldMs;
-        if (!safeClick(COORDS.transmuterBomb, false, "Transmuter", fastHold)) return;
+        if (!safeClick(cd.transmuterBomb, false, "Transmuter", fastHold)) return;
         if (d > 0) sleep(h.ms(d, 0));
-        if (state.isPaused || !safeClick(COORDS.actionButton, false, "FIRE", fastHold)) return;
+        if (state.isPaused || !safeClick(cd.actionButton, false, "FIRE", fastHold)) return;
         if (d > 0) sleep(h.ms(d, 0));
-        if (state.isPaused || !safeClick(COORDS.bombOfPlenty, false, "Plenty", fastHold)) return;
+        if (state.isPaused || !safeClick(cd.bombOfPlenty, false, "Plenty", fastHold)) return;
         if (d > 0) sleep(h.ms(d, 0));
-        if (state.isPaused || !safeClick(COORDS.actionButton, false, "FIRE", fastHold)) return;
+        if (state.isPaused || !safeClick(cd.actionButton, false, "FIRE", fastHold)) return;
 
         state.stats.farmThrows++;
         lifetimeStats.farmThrows++;
@@ -322,44 +339,45 @@ const Runners = (function() {
     function runChargeCycle() {
         if (!runUnifiedCheck("ALL", false, false, false, true)) return;
         if (state.isPaused || !isChargeActive()) return;
+        let cd = coords();
 
-        if (config.chargeStartGem)      fireBomb(COORDS.gemBomb, config.shotsPerBomb, "Gem");
-        if (config.chargeStartInfinity) fireBomb(COORDS.infinityBomb, config.shotsPerBomb, "Infinity");
+        if (config.chargeStartGem)      fireBomb(cd.gemBomb, config.shotsPerBomb, "Gem");
+        if (config.chargeStartInfinity) fireBomb(cd.infinityBomb, config.shotsPerBomb, "Infinity");
 
         for (let r = 0; r < config.comboRepeats && !state.isPaused && isChargeActive(); r++) {
-            fireBomb(COORDS.cherryBomb, config.shotsPerBomb, "Cherry");
+            fireBomb(cd.cherryBomb, config.shotsPerBomb, "Cherry");
             if (config.cherryTarget === "GEM") {
-                fireBomb(COORDS.gemBomb, config.shotsPerBomb, "Gem");
-                fireBomb(COORDS.batteryBomb, config.shotsPerBomb, "Battery");
-                if (config.chargeUseD20) fireBomb(COORDS.d20Bomb, config.shotsPerBomb, "D20");
+                fireBomb(cd.gemBomb, config.shotsPerBomb, "Gem");
+                fireBomb(cd.batteryBomb, config.shotsPerBomb, "Battery");
+                if (config.chargeUseD20) fireBomb(cd.d20Bomb, config.shotsPerBomb, "D20");
             } else if (config.cherryTarget === "D20") {
-                fireBomb(COORDS.d20Bomb, config.shotsPerBomb, "D20");
-                fireBomb(COORDS.batteryBomb, config.shotsPerBomb, "Battery");
+                fireBomb(cd.d20Bomb, config.shotsPerBomb, "D20");
+                fireBomb(cd.batteryBomb, config.shotsPerBomb, "Battery");
             } else {
-                fireBomb(COORDS.batteryBomb, config.shotsPerBomb, "Battery");
-                if (config.chargeUseD20) fireBomb(COORDS.d20Bomb, config.shotsPerBomb, "D20");
+                fireBomb(cd.batteryBomb, config.shotsPerBomb, "Battery");
+                if (config.chargeUseD20) fireBomb(cd.d20Bomb, config.shotsPerBomb, "D20");
             }
         }
         if (state.isPaused || !isChargeActive()) return;
 
-        if (config.chargeEndGem)      fireBomb(COORDS.gemBomb, config.shotsPerBomb, "Gem");
-        if (config.chargeEndInfinity) fireBomb(COORDS.infinityBomb, config.shotsPerBomb, "Infinity");
+        if (config.chargeEndGem)      fireBomb(cd.gemBomb, config.shotsPerBomb, "Gem");
+        if (config.chargeEndInfinity) fireBomb(cd.infinityBomb, config.shotsPerBomb, "Infinity");
         if (state.isPaused || !isChargeActive()) return;
 
-        if (config.magnetClicks > 0 && safeClick(COORDS.tabItems, false, "TabItems")) {
+        if (config.magnetClicks > 0 && safeClick(cd.tabItems, false, "TabItems")) {
             state.insideItemsTab = true;
             try {
                 sleep(h.ms(250, 160));
-                if (!state.isPaused && isChargeActive() && safeClick(COORDS.chargeMagnet, false, "Magnet")) {
+                if (!state.isPaused && isChargeActive() && safeClick(cd.chargeMagnet, false, "Magnet")) {
                     sleep(h.ms(150, 90));
                     for (let i = 0; i < config.magnetClicks && !state.isPaused && isChargeActive(); i++) {
-                        safeClick(COORDS.actionButton, false, "Магнит!");
+                        safeClick(cd.actionButton, false, "Магнит!");
                         sleep(h.ms(130, 70));
                     }
                 }
             } finally {
                 if (Engine.isGameForeground(false, true) && !state.debugDryRun) {
-                    safeClick(COORDS.tabBombs, true, "TabBombs");
+                    safeClick(cd.tabBombs, true, "TabBombs");
                     sleep(250);
                 }
                 state.insideItemsTab = false;
@@ -390,19 +408,20 @@ const Runners = (function() {
         if (needLootbug || needFreebie) {
             if (!runUnifiedCheck(null, needLootbug, needFreebie, false, false)) return;
         }
-        if (state.isPaused) return;
+        if (state.isPaused || state.isCalibrating) return;
+        let cd = coords();
 
-        let pt = COORDS.mineCenter;
+        let pt = cd.mineCenter;
         let lbl = "Удерж.Кирки";
-        let jit = 22;
+        let jit = Device.scaleLen(22);
         if (config.holdTarget === "FIRE") {
-            pt = COORDS.actionButton;
+            pt = cd.actionButton;
             lbl = "Удерж.Огня";
-            jit = config.tapJitterPx;
+            jit = Device.scaleLen(config.tapJitterPx);
         } else if (config.holdTarget === "CUSTOM") {
             pt = { x: config.holdCustomX, y: config.holdCustomY };
             lbl = "Своя точка";
-            jit = config.tapJitterPx;
+            jit = Device.scaleLen(config.tapJitterPx);
         }
 
         if (config.holdMethod === "HOLD") {
@@ -424,13 +443,14 @@ const Runners = (function() {
 
     function ensureInsideEventFromImg(rawCapture, img) {
         if (!img) return null;
+        let cd = coords();
         if (!Vision.isEventOpen(img)) {
             if (state.debugDryRun) return img;
             if (Vision.isLootbugOpen(img)) img = handleLootbugInside(rawCapture, img);
-            else if (Vision.isShopOpen(img)) { safeClick(COORDS.shopCloseX, false, "Закр.Маг"); sleep(450); img = rawCapture(); }
+            else if (Vision.isShopOpen(img)) { safeClick(cd.shopCloseX, false, "Закр.Маг"); sleep(450); img = rawCapture(); }
 
             if (!Vision.isEventOpen(img)) {
-                if (!safeClick(COORDS.eventButton, false, "Ивент")) return null;
+                if (!safeClick(cd.eventButton, false, "Ивент")) return null;
                 sleep(900);
                 img = rawCapture();
                 if (!Vision.isEventOpen(img)) {
@@ -452,7 +472,7 @@ const Runners = (function() {
 
         state.watchdogMissCount = 0;
         if (!Vision.isEventFightOpen(img) && !state.debugDryRun) {
-            safeClick(COORDS.eventTabFight, false, "Fight");
+            safeClick(cd.eventTabFight, false, "Fight");
             sleep(450);
             img = rawCapture();
         }
@@ -463,6 +483,11 @@ const Runners = (function() {
     function runEventStep() {
         if (!Engine.isGameForeground(true, true)) return;
         let now = Date.now();
+        let cd = coords();
+        let col1X = Device.mapX(360);
+        let col2X = Device.mapX(1080);
+        let swTop = Device.mapY(850, "TOP");
+        let swBot = Device.mapY(2255, "BOTTOM");
 
         if (config.oledCurtainEnabled && config.eventOreSwipeMode && config.eventCollectOres && !state.debugDryRun) {
             let needPeriodic = (now - state.lastEventVerifiedMs > 15000) ||
@@ -474,7 +499,7 @@ const Runners = (function() {
                     if (config.eventAutoCollapseSeasonal && (Date.now() - state.lastSeasonalToggleMs > 2500) &&
                         Vision.isEventSeasonalExpanded(img)) {
                         state.lastSeasonalToggleMs = Date.now();
-                        safeClick(COORDS.eventSeasonalToggle, false, "Seasonal");
+                        safeClick(cd.eventSeasonalToggle, false, "Seasonal");
                         sleep(350);
                         img = rawCapture();
                     }
@@ -489,11 +514,11 @@ const Runners = (function() {
                 if (!ok) return;
             }
             if (state.isPaused || !Engine.isGameForeground(true, false)) return;
-            let sw1 = rawSwipe(360, 850, 360, 2255, 500, "Колонка 1");
+            let sw1 = rawSwipe(col1X, swTop, col1X, swBot, 500, "Колонка 1");
             sleep(h.ms(60, 30));
             let sw2 = false;
             if (!state.isPaused && Engine.isGameForeground(true, false)) {
-                sw2 = rawSwipe(1080, 2255, 1080, 850, 500, "Колонка 2");
+                sw2 = rawSwipe(col2X, swBot, col2X, swTop, 500, "Колонка 2");
             }
             let gained = (sw1 ? 1 : 0) + (sw2 ? 1 : 0);
             state.stats.eventOres += gained;
@@ -512,7 +537,7 @@ const Runners = (function() {
                 (Date.now() - state.lastSeasonalToggleMs > 2500) &&
                 Vision.isEventSeasonalExpanded(img)) {
                 state.lastSeasonalToggleMs = Date.now();
-                safeClick(COORDS.eventSeasonalToggle, false, "Seasonal");
+                safeClick(cd.eventSeasonalToggle, false, "Seasonal");
                 sleep(350);
                 img = rawCapture();
             }
@@ -536,11 +561,11 @@ const Runners = (function() {
         if (config.eventCollectOres) {
             if (config.eventOreSwipeMode) {
                 if (!Engine.isGameForeground(true, false)) return;
-                let sw1 = rawSwipe(360, 850, 360, 2255, 500, "Колонка 1");
+                let sw1 = rawSwipe(col1X, swTop, col1X, swBot, 500, "Колонка 1");
                 sleep(h.ms(60, 30));
                 let sw2 = false;
                 if (!state.isPaused && Engine.isGameForeground(true, false)) {
-                    sw2 = rawSwipe(1080, 2255, 1080, 850, 500, "Колонка 2");
+                    sw2 = rawSwipe(col2X, swBot, col2X, swTop, 500, "Колонка 2");
                 }
                 if (!state.debugDryRun) {
                     let gained = (sw1 ? 1 : 0) + (sw2 ? 1 : 0);
@@ -548,12 +573,13 @@ const Runners = (function() {
                     lifetimeStats.eventOres += gained;
                 }
             } else {
+                let oreJit = Device.scaleLen(5);
                 for (let i = 0; i < oresToTap.length && !state.isPaused; i++) {
                     let pt = oresToTap[i];
                     let ok = false;
                     if (config.eventOreHoldMs > 55) {
                         if (!Engine.isGameForeground(true, false)) return;
-                        ok = rawPress(pt.x, pt.y, config.eventOreHoldMs, "Руда", 5);
+                        ok = rawPress(pt.x, pt.y, config.eventOreHoldMs, "Руда", oreJit);
                         sleep(h.ms(25, 12));
                     } else {
                         ok = safeClick(pt, false, "Руда");
@@ -583,7 +609,10 @@ const Runners = (function() {
                 return;
             }
             let ores = Vision.scanEventOres(img);
-            report = "📐 Размер кадра: " + img.getWidth() + "×" + img.getHeight() +
+            report = "📱 Устройство: " + Device.getDeviceLabel() +
+                "\n🗂 Профиль экрана: " + Device.getPresetName() +
+                "\n🎯 Калибровок: " + Device.getCalibratedCount() +
+                "\n📐 Размер кадра: " + img.getWidth() + "×" + img.getHeight() +
                 "\n💣 Вкладка бомб: " + (Vision.isBombTabOpen(img) ? "ДА" : "НЕТ") +
                 "\n🔥 Режим огня: " + Vision.detectFireMode(img) +
                 "\n🎁 Полоска Freebie: " + (Vision.hasFreebieBadge(img) ? "ЕСТЬ" : "нет") +
@@ -608,7 +637,7 @@ const Runners = (function() {
         exitEvent: function() {
             state.lastEventVerifiedMs = 0;
             if (!state.debugDryRun && Vision.isEventOpen(Screen.captureClean())) {
-                safeClick(COORDS.eventCloseX, false, "Выход Ивент");
+                safeClick(coords().eventCloseX, false, "Выход Ивент");
                 sleep(500);
             }
         }

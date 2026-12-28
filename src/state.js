@@ -5,6 +5,7 @@ const state = {
     isDrawerOpen: true,
     isHudMinimized: false,
     isMenuOpen: false,
+    isCalibrating: false,
     hudStyle: "SIDE",
     statsTab: 0,
     hudBrightUntilMs: 0,
@@ -29,6 +30,7 @@ const state = {
     insideItemsTab: false,
     debugOverlayEnabled: false,
     debugDryRun: false,
+    hasOwnerPlugin: false,
     stats: {
         activeMs: 0, farmThrows: 0, farmFinished: 0, chargeCycles: 0,
         lootbugs: 0, freebies: 0, eventOres: 0, holdCycles: 0

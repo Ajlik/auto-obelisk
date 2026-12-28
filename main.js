@@ -1,5 +1,4 @@
-// авто бомбы v 2.9 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
-// Точка входа модульного проекта AutoJs6 (запускать через папку проекта или main.js)
+// авто бомбы v 3.0 (Idle Obelisk Miner — мультиустройство + калибровка + плагин владельца)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -13,18 +12,60 @@ const StorageMod = require("./src/storage.js");
 const Storage = StorageMod.Storage;
 const config = StorageMod.config;
 const lifetimeStats = StorageMod.lifetimeStats;
+const Device = require("./src/device.js");
 
-// Инициализация начального режима и стиля HUD до создания окна HUD
 state.currentMode = Storage.getActiveProfile().mode || "AUTO";
 state.hudStyle = Storage.getHudStyle();
 
 const Screen = require("./src/screen.js");
+const DebugOverlay = require("./src/debug.js");
 const Hud = require("./src/hud.js");
+const Vision = require("./src/vision.js");
 const Engine = require("./src/engine.js");
 const Runners = require("./src/runners.js");
+const Calibration = require("./src/calibration.js");
 const Menus = require("./src/menus.js");
 
 Engine.setFireModeHandler(Runners.ensureFireMode);
+
+// ============================================================================
+// ЗАГРУЗКА ОПЦИОНАЛЬНОГО ПРИВАТНОГО ПЛАГИНА (auto_bombs/private/owner.js)
+// В публичном архиве и в сборке build_single.js этой папки нет.
+// ============================================================================
+
+function tryLoadOwnerPlugin() {
+    try {
+        let pluginPath = files.join(files.cwd(), "private", "owner.js");
+        if (!files.exists(pluginPath)) return null;
+        let mod = require("./private/owner.js");
+        if (!mod) return null;
+        state.hasOwnerPlugin = true;
+        let ctx = {
+            C: C,
+            state: state,
+            Storage: Storage,
+            config: config,
+            lifetimeStats: lifetimeStats,
+            Device: Device,
+            Screen: Screen,
+            DebugOverlay: DebugOverlay,
+            Hud: Hud,
+            Vision: Vision,
+            Engine: Engine,
+            Runners: Runners,
+            Calibration: Calibration,
+            Menus: Menus
+        };
+        if (typeof mod.init === "function") mod.init(ctx);
+        if (typeof mod.onExit === "function") Engine.setOwnerHooks({ onExit: mod.onExit });
+        return mod;
+    } catch (e) {
+        console.error("Owner plugin error:", e);
+        return null;
+    }
+}
+
+tryLoadOwnerPlugin();
 
 // ============================================================================
 // ПРИВЯЗКА КНОПОК HUD И ГОРЯЧЕЙ КЛАВИШИ
@@ -90,13 +131,18 @@ Hud.win.tBtnSettings.click(Menus.openRoot);
 Hud.win.tBtnExit.click(Menus.openExitConfirm);
 Hud.win.tTxtStats.click(cycleStatsTab);
 
-events.observeKey();
-events.onKeyDown("volume_down", () => Engine.exitApp());
+try {
+    events.observeKey();
+    events.onKeyDown("volume_down", () => Engine.exitApp());
+} catch (e) {
+    console.warn("observeKey unavailable:", e);
+}
 
 Hud.updateCurtainBtn();
 Hud.updateModeBtn();
 Engine.setPaused(true);
-toast("авто бомбы " + C.APP_VERSION + " готовы (на паузе).");
+toast("авто бомбы " + C.APP_VERSION + " | " + Device.getWidth() + "×" + Device.getHeight() +
+    (state.hasOwnerPlugin ? " [★]" : "") + " (пауза)");
 
 // ============================================================================
 // ПОТОК ТЕЛЕМЕТРИИ, ЗАТЕМНЕНИЯ ПАНЕЛИ, СНА, ИГРЫ И БАТАРЕИ (1 раз/сек)
@@ -109,10 +155,10 @@ threads.start(function() {
             sleep(1000);
             let now = Date.now(), delta = now - lastTick;
             lastTick = now;
-            if (state.isPaused) continue;
+            if (state.isPaused || state.isCalibrating) continue;
 
             Engine.isGameForeground(true, true);
-            if (state.isPaused) continue;
+            if (state.isPaused || state.isCalibrating) continue;
 
             Hud.syncDim();
 
@@ -178,7 +224,7 @@ threads.start(function() {
 threads.start(function() {
     while (true) {
         try {
-            if (state.isPaused) { sleep(200); continue; }
+            if (state.isPaused || state.isCalibrating) { sleep(200); continue; }
             if (!Engine.isGameForeground(true, true)) { sleep(300); continue; }
 
             if (state.currentMode === "EVENT") {

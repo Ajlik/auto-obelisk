@@ -1,4 +1,4 @@
-// Меню настроек с хлебными крошками, поиском, профилями и отладкой (Menus)
+// Меню настроек с хлебными крошками, поиском, профилями, калибровкой и отладкой (Menus)
 
 const C = require("./constants.js");
 const state = require("./state.js");
@@ -11,8 +11,12 @@ const DebugOverlay = require("./debug.js");
 const Hud = require("./hud.js");
 const Runners = require("./runners.js");
 const Engine = require("./engine.js");
+const Device = require("./device.js");
+const Calibration = require("./calibration.js");
 
 const Menus = (function() {
+    let ownerMenuEntry = null;
+
     const modeLabel = (m) => ({ FARM: "💣 Фарм", CHARGE: "⚡ Зарядка", AUTO: "🔄 Авто-цикл", EVENT: "🎄 Ивент", HOLD: "✋ Удержание" }[m] || m);
     const cherryLabel = (t) => ({ GEM: "💎 Gem", D20: "🎲 D20", BATTERY: "🔋 Battery" }[t || config.cherryTarget]);
     const holdTargetLabel = () => ({ MINE: "⛏ Центр шахты", FIRE: "🔥 Кнопка огня", CUSTOM: "📍 " + config.holdCustomX + ", " + config.holdCustomY }[config.holdTarget] || "⛏ Центр шахты");
@@ -303,6 +307,60 @@ const Menus = (function() {
         }
     }
 
+    function openDeviceMenu() {
+        let bc = "⚙ Настройки › 📱 Устройство и калибровка";
+        while (true) {
+            let info = Device.getDeviceLabel() + " | " + Device.getWidth() + "×" + Device.getHeight() +
+                " | Калибровок: " + Device.getCalibratedCount();
+            let c = dialogs.select(bc + "\n" + info, [
+                "🎯 Быстрая калибровка (8 основных точек)",
+                "🛠 Полная калибровка (19 точек)",
+                "📍 Точечная калибровка (выбрать 1 кнопку)",
+                "📋 Показать текущие координаты",
+                "♻ Сбросить калибровку к авторасчёту",
+                "⬅ Назад в «Настройки»"
+            ]);
+            if (c === -1 || c === 5) break;
+            if (c === 0) {
+                Calibration.startQuick();
+                return;
+            } else if (c === 1) {
+                Calibration.startFull();
+                return;
+            } else if (c === 2) {
+                let keys = Calibration.getAllKeys();
+                let labels = [];
+                for (let i = 0; i < keys.length; i++) {
+                    let k = keys[i];
+                    let p = Device.getCoord(k);
+                    labels.push((Device.isPointCalibrated(k) ? "★ " : "") + Calibration.getLabel(k) + " (" + p.x + ", " + p.y + ")");
+                }
+                let kc = dialogs.select(bc + " › Выберите точку", labels);
+                if (kc >= 0) {
+                    Calibration.startSingle(keys[kc]);
+                    return;
+                }
+            } else if (c === 3) {
+                let keys = Calibration.getAllKeys();
+                let lines = [
+                    "📱 " + Device.getDeviceLabel(),
+                    "🗂 " + Device.getPresetName(),
+                    "📐 Масштаб: " + Device.getScale().toFixed(3),
+                    ""
+                ];
+                for (let i = 0; i < keys.length; i++) {
+                    let k = keys[i];
+                    let p = Device.getCoord(k);
+                    lines.push(k + ": " + p.x + ", " + p.y + (Device.isPointCalibrated(k) ? " [своя]" : " [авто]"));
+                }
+                dialogs.alert(bc + " › Координаты", lines.join("\n"));
+            } else if (c === 4 && dialogs.confirm(bc, "Сбросить все ручные точки на этом устройстве?")) {
+                Device.resetCalibration();
+                toast("Калибровка сброшена к авторасчёту");
+            }
+        }
+    }
+
     function openDebugMenu() {
         let bc = "⚙ Настройки › 🧪 Отладка и тест зон";
         while (true) {
@@ -484,7 +542,7 @@ const Menus = (function() {
     function openRootBody() {
         const rootBc = "⚙ Настройки (" + C.APP_VERSION + ")";
         while (true) {
-            let c = dialogs.select(rootBc, [
+            let items = [
                 "🔍 Быстрый поиск настройки...",
                 "🎛 Профили (сейчас: " + Storage.getActiveProfile().name + ")",
                 "💣 Фарм (скорость и кирка)",
@@ -493,11 +551,20 @@ const Menus = (function() {
                 "🎄 Ивент (руды)",
                 "🎁 Freebies и Жуки",
                 "🛡 Экран, OLED, Разброс и Сон",
+                "📱 Устройство и калибровка (" + Device.getCalibratedCount() + ")",
                 "🧪 Отладка и тест зон" + (state.debugOverlayEnabled ? " [ВКЛ]" : ""),
-                "📊 Статистика и Сброс",
-                "✅ Закрыть"
-            ]);
-            if (c === -1 || c === 10) break;
+                "📊 Статистика и Сброс"
+            ];
+            let ownerIdx = -1;
+            if (ownerMenuEntry && typeof ownerMenuEntry.open === "function") {
+                ownerIdx = items.length;
+                items.push(ownerMenuEntry.title || "⭐ Эксклюзив");
+            }
+            let closeIdx = items.length;
+            items.push("✅ Закрыть");
+
+            let c = dialogs.select(rootBc, items);
+            if (c === -1 || c === closeIdx) break;
             if (c === 0) openSearch();
             else if (c === 1) openProfilesBody(true);
             else if (c === 2) openCategory("FARM", "⚙ Настройки › 💣 Фарм", "Настройки");
@@ -506,8 +573,10 @@ const Menus = (function() {
             else if (c === 5) openCategory("EVENT", "⚙ Настройки › 🎄 Ивент", "Настройки");
             else if (c === 6) openCategory("SMART", "⚙ Настройки › 🎁 Freebies и Жуки", "Настройки");
             else if (c === 7) openCategory("SCREEN", "⚙ Настройки › 🛡 Экран, OLED и Разброс", "Настройки");
-            else if (c === 8) openDebugMenu();
-            else if (c === 9) openStats();
+            else if (c === 8) openDeviceMenu();
+            else if (c === 9) openDebugMenu();
+            else if (c === 10) openStats();
+            else if (ownerIdx >= 0 && c === ownerIdx) ownerMenuEntry.open();
         }
     }
 
@@ -523,6 +592,9 @@ const Menus = (function() {
     }
 
     return {
+        setOwnerMenu: function(title, openFn) {
+            ownerMenuEntry = (typeof openFn === "function") ? { title: title, open: openFn } : null;
+        },
         openRoot: () => withMenuLock(openRootBody),
         openProfiles: () => withMenuLock(() => openProfilesBody(false)),
         openExitConfirm: () => withMenuLock(() => {

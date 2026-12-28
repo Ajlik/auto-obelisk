@@ -14,8 +14,12 @@ const Screen = (function() {
     applyFullscreenWindowFlags(curtain.oledCurtain);
 
     let isDimmed = false;
-    let savedBrightness = device.getBrightness();
-    let savedBrightnessMode = device.getBrightnessMode();
+    let brightnessWarned = false;
+    let savedBrightness = 128;
+    let savedBrightnessMode = 1;
+    try { savedBrightness = device.getBrightness(); } catch (e) {}
+    try { savedBrightnessMode = device.getBrightnessMode(); } catch (e) {}
+
     let tempHideDepth = 0;
     let lastOpacityPct = -1;
     let lastVisible = false;
@@ -58,14 +62,17 @@ const Screen = (function() {
     }
 
     function syncCurtain() {
-        setCurtainVisible(!state.isPaused && config.oledCurtainEnabled && tempHideDepth === 0);
+        setCurtainVisible(!state.isPaused && !state.isCalibrating && config.oledCurtainEnabled && tempHideDepth === 0);
     }
 
     // Не вызываем img.recycle() — в AutoJs6 буфер captureScreen() управляется движком
     function rawCapture() {
         try {
             let img = captureScreen();
-            if (!img || img.getWidth() < 1400 || img.getHeight() < 3060) return null;
+            if (!img) return null;
+            let w = img.getWidth();
+            let h = img.getHeight();
+            if (w < 480 || h <= w) return null;
             return img;
         } catch (e) {
             return null;
@@ -76,23 +83,30 @@ const Screen = (function() {
         syncCurtain: syncCurtain,
         dim: function() {
             if (!isDimmed) {
-                savedBrightness = device.getBrightness();
-                savedBrightnessMode = device.getBrightnessMode();
+                try { savedBrightness = device.getBrightness(); } catch (e) {}
+                try { savedBrightnessMode = device.getBrightnessMode(); } catch (e) {}
             }
-            device.keepScreenOn();
+            try { device.keepScreenOn(); } catch (e) {}
             if (config.dimScreenEnabled) {
-                device.setBrightnessMode(0);
-                device.setBrightness(1);
-                isDimmed = true;
+                try {
+                    device.setBrightnessMode(0);
+                    device.setBrightness(1);
+                    isDimmed = true;
+                } catch (e) {
+                    if (!brightnessWarned) {
+                        brightnessWarned = true;
+                        toast("Нет права на яркость — работает только OLED-шторка");
+                    }
+                }
             }
             syncCurtain();
         },
         restore: function() {
             setCurtainVisible(false);
-            device.cancelKeepingAwake();
+            try { device.cancelKeepingAwake(); } catch (e) {}
             if (isDimmed) {
-                device.setBrightness(savedBrightness);
-                device.setBrightnessMode(savedBrightnessMode);
+                try { device.setBrightness(savedBrightness); } catch (e) {}
+                try { device.setBrightnessMode(savedBrightnessMode); } catch (e) {}
                 isDimmed = false;
             }
         },
@@ -102,7 +116,7 @@ const Screen = (function() {
             try { curtain.close(); } catch (e) {}
         },
         withCurtainHidden: function(fn) {
-            let curtainWasOn = (!state.isPaused && config.oledCurtainEnabled);
+            let curtainWasOn = (!state.isPaused && !state.isCalibrating && config.oledCurtainEnabled);
             let dbgWasOn = DebugOverlay.isVisibleNow();
             tempHideDepth++;
             if (tempHideDepth === 1 && (curtainWasOn || dbgWasOn)) {

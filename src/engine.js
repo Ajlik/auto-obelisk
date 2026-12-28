@@ -12,10 +12,14 @@ const Engine = (function() {
     let lastFgPkg = "";
     let lastFgCheckAt = 0;
     let fireModeHandler = null;
+    let ownerHooks = null;
 
     return {
         setFireModeHandler: function(fn) {
             fireModeHandler = fn;
+        },
+        setOwnerHooks: function(hooks) {
+            ownerHooks = hooks || null;
         },
         resetFgCache: function() {
             lastFgCheckAt = 0;
@@ -69,6 +73,7 @@ const Engine = (function() {
             Hud.updateTelemetry();
         },
         toggleRun: function() {
+            if (state.isCalibrating) return toast("Сначала завершите калибровку");
             Hud.wake();
             if (state.isPaused) {
                 if (!Engine.isGameForeground(false, true)) return toast("Откройте Idle Obelisk Miner!");
@@ -114,6 +119,9 @@ const Engine = (function() {
             }
         },
         exitApp: function() {
+            try {
+                if (ownerHooks && typeof ownerHooks.onExit === "function") ownerHooks.onExit();
+            } catch (e) {}
             Storage.saveLifetime();
             Screen.close();
             Hud.close();

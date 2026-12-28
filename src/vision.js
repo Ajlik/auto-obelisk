@@ -1,12 +1,10 @@
-// Компьютерное зрение (Vision) — оптимизировано через Bitmap.getPixels для крупных зон
+// Компьютерное зрение (Vision) — адаптивное под любые экраны + Bitmap.getPixels
 
-const C = require("./constants.js");
 const state = require("./state.js");
 const DebugOverlay = require("./debug.js");
+const Device = require("./device.js");
 
 const Vision = (function() {
-    const COORDS = C.COORDS;
-
     function isRed(c) {
         return ((c >>> 16) & 0xFF) > 130 && ((c >>> 8) & 0xFF) < 55 && (c & 0xFF) < 65;
     }
@@ -24,12 +22,22 @@ const Vision = (function() {
         let r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
         return r < 75 && g > 145 && b < 115 && (g - r) > 85;
     }
+    function isFreebiePixel(c) {
+        let r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
+        // Бирюзовый (Pixel 7 Pro) ИЛИ ярко-зелёный (Realme 7 Pro / v2.2.84)
+        return (r < 55 && (g - r) > 20 && (b - r) > 20) ||
+               (r < 65 && g > 110 && (g - r) > 40);
+    }
 
-    // Переиспользуемые буферы int[] для массового чтения пикселей без накладных расходов JS <-> Java
-    const CLAIM_X0 = 1135, CLAIM_Y0 = 420, CLAIM_W = 196, CLAIM_H = 2351; // 1135..1330, 420..2770
-    const STRIP_X0 = 28,   STRIP_W = 1385, STRIP_STEP = 320, STRIP_MARGIN = 28, STRIP_MAX_H = 384;
     let claimBuf = null;
     let stripBuf = null;
+
+    function safePx(img, x, y) {
+        let w = img.getWidth(), h = img.getHeight();
+        let cx = Math.max(0, Math.min(w - 1, Math.round(x)));
+        let cy = Math.max(0, Math.min(h - 1, Math.round(y)));
+        return images.pixel(img, cx, cy);
+    }
 
     function getBitmapSafe(img) {
         try {
@@ -41,32 +49,29 @@ const Vision = (function() {
 
     function isBombTabOpen(img) {
         if (!img) return false;
-        return isRed(images.pixel(img, 1025, 2655)) || isRed(images.pixel(img, 1120, 2655));
+        let fm = Device.getCoord("fireModeToggle");
+        let s = Device.getScale();
+        return isRed(safePx(img, fm.x - 49 * s, fm.y - 15 * s)) ||
+               isRed(safePx(img, fm.x + 46 * s, fm.y - 15 * s));
     }
 
     function detectFireMode(img) {
         if (!isBombTabOpen(img)) return "UNKNOWN";
+        let fm = Device.getCoord("fireModeToggle");
+        let s = Device.getScale();
+        let w = img.getWidth(), h = img.getHeight();
         let white = 0, yGreen = 0, dGreen = 0;
         let bmp = getBitmapSafe(img);
-        if (bmp) {
-            for (let y = 2635; y <= 2675; y += 2) {
-                for (let x = 1050; x <= 1105; x += 2) {
-                    let c = bmp.getPixel(x, y);
-                    let r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
-                    if (r > 230 && g > 230 && b > 230) white++;
-                    else if (g > 160 && r > 140 && b < 210) yGreen++;
-                    else if ((g - r) > 12 && g < 165 && g > 25) dGreen++;
-                }
-            }
-        } else {
-            for (let y = 2635; y <= 2675; y += 2) {
-                for (let x = 1050; x <= 1105; x += 2) {
-                    let c = images.pixel(img, x, y);
-                    let r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
-                    if (r > 230 && g > 230 && b > 230) white++;
-                    else if (g > 160 && r > 140 && b < 210) yGreen++;
-                    else if ((g - r) > 12 && g < 165 && g > 25) dGreen++;
-                }
+
+        for (let dy = -35; dy <= 5; dy += 2) {
+            let py = Math.max(0, Math.min(h - 1, Math.round(fm.y + dy * s)));
+            for (let dx = -24; dx <= 31; dx += 2) {
+                let px = Math.max(0, Math.min(w - 1, Math.round(fm.x + dx * s)));
+                let c = bmp ? bmp.getPixel(px, py) : images.pixel(img, px, py);
+                let r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
+                if (r > 230 && g > 230 && b > 230) white++;
+                else if (g > 160 && r > 140 && b < 210) yGreen++;
+                else if ((g - r) > 12 && g < 165 && g > 25) dGreen++;
             }
         }
         if (white > 25) return "NORMAL";
@@ -77,26 +82,31 @@ const Vision = (function() {
 
     function isEventOpen(img) {
         if (!img) return false;
-        if (!isWhite(images.pixel(img, COORDS.eventCloseX.x, COORDS.eventCloseX.y)) ||
-            !isRed(images.pixel(img, 845, COORDS.eventCloseX.y))) {
+        let s = Device.getScale();
+        let ex = Device.getCoord("eventCloseX");
+        if (!isWhite(safePx(img, ex.x, ex.y)) || !isRed(safePx(img, ex.x - 47 * s, ex.y))) {
             return false;
         }
-        if (!isRed(images.pixel(img, 720, 2770))) return false;
+        if (!isRed(safePx(img, Device.mapX(720), Device.mapY(2770, "BOTTOM")))) return false;
 
-        const tabLabelXs = [80, 368, 656, 944, 1232];
+        const baseTabXs = [80, 368, 656, 944, 1232];
+        let tabY = Device.mapY(2830, "BOTTOM");
         let darkTabs = 0;
-        for (let i = 0; i < tabLabelXs.length; i++) {
-            if (isDark(images.pixel(img, tabLabelXs[i], 2830))) darkTabs++;
+        for (let i = 0; i < baseTabXs.length; i++) {
+            if (isDark(safePx(img, Device.mapX(baseTabXs[i]), tabY))) darkTabs++;
         }
         return darkTabs >= 4;
     }
 
     function isEventFightOpen(img) {
         if (!img) return false;
+        let s = Device.getScale();
+        let baseX = Device.mapX(144);
+        let baseY = Device.mapY(2770, "BOTTOM");
         let maxVal = 0;
-        for (let y = 2740; y <= 2795; y += 11) {
-            for (let x = 115; x <= 175; x += 12) {
-                let c = images.pixel(img, x, y);
+        for (let dy = -30; dy <= 25; dy += 11) {
+            for (let dx = -29; dx <= 31; dx += 12) {
+                let c = safePx(img, baseX + dx * s, baseY + dy * s);
                 let r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
                 let m = r > g ? (r > b ? r : b) : (g > b ? g : b);
                 if (m > maxVal) maxVal = m;
@@ -107,99 +117,128 @@ const Vision = (function() {
 
     function isEventSeasonalExpanded(img) {
         if (!isEventOpen(img) || !isEventFightOpen(img)) return false;
-        if (!isRed(images.pixel(img, 1220, 628))) return false;
+        if (!isRed(safePx(img, Device.mapX(1220), Device.mapY(628, "TOP")))) return false;
         const pts = [[600, 755], [800, 755], [500, 1100], [720, 1100], [900, 1100]];
         for (let i = 0; i < pts.length; i++) {
-            if (!isCharcoal(images.pixel(img, pts[i][0], pts[i][1]))) return false;
+            if (!isCharcoal(safePx(img, Device.mapX(pts[i][0]), Device.mapY(pts[i][1], "TOP")))) return false;
         }
         return true;
     }
 
     function isLootbugOpen(img) {
-        return !!img &&
-               isWhite(images.pixel(img, COORDS.lootbugCloseBotX.x, COORDS.lootbugCloseBotX.y)) &&
-               isRed(images.pixel(img, 660, COORDS.lootbugCloseBotX.y)) &&
-               isWhite(images.pixel(img, COORDS.lootbugCloseTopX.x, COORDS.lootbugCloseTopX.y)) &&
-               isRed(images.pixel(img, 1200, COORDS.lootbugCloseTopX.y));
+        if (!img) return false;
+        let s = Device.getScale();
+        let botX = Device.getCoord("lootbugCloseBotX");
+        let topX = Device.getCoord("lootbugCloseTopX");
+        return isWhite(safePx(img, botX.x, botX.y)) &&
+               isRed(safePx(img, botX.x - 59 * s, botX.y)) &&
+               isWhite(safePx(img, topX.x, topX.y)) &&
+               isRed(safePx(img, topX.x - 37 * s, topX.y));
+    }
+
+    function isBuyCheckedActive(img) {
+        if (!img) return false;
+        let s = Device.getScale();
+        let bc = Device.getCoord("lootbugBuyChecked");
+        return isRed(safePx(img, bc.x - 91 * s, bc.y + 25 * s));
     }
 
     function isShopOpen(img) {
         if (!img || isEventOpen(img)) return false;
-        if (isRed(images.pixel(img, 720, 2770))) return false;
-        return isWhite(images.pixel(img, COORDS.shopCloseX.x, COORDS.shopCloseX.y)) &&
-               isRed(images.pixel(img, 845, COORDS.shopCloseX.y));
+        if (isRed(safePx(img, Device.mapX(720), Device.mapY(2770, "BOTTOM")))) return false;
+        let s = Device.getScale();
+        let sx = Device.getCoord("shopCloseX");
+        return isWhite(safePx(img, sx.x, sx.y)) &&
+               isRed(safePx(img, sx.x - 47 * s, sx.y));
     }
 
-    function isCloseXWithReader(getPx, cx, cy) {
+    function isCloseXWithReader(getPx, cx, cy, d15, d18, d28, d32) {
         if (!isWhite(getPx(cx, cy))) return false;
-        if (isWhite(getPx(cx, cy - 18)) ||
-            isWhite(getPx(cx - 18, cy)) ||
-            isWhite(getPx(cx + 18, cy))) return false;
-        return isWhite(getPx(cx - 15, cy - 15)) &&
-               isWhite(getPx(cx + 15, cy - 15)) &&
-               isWhite(getPx(cx - 15, cy + 15)) &&
-               isWhite(getPx(cx + 15, cy + 15)) &&
-               isRed(getPx(cx, cy - 28)) &&
-               isRed(getPx(cx, cy + 28)) &&
-               isRed(getPx(cx - 32, cy)) &&
-               isRed(getPx(cx + 32, cy));
-    }
-
-    function isCloseXAt(img, cx, cy) {
-        return isCloseXWithReader((x, y) => images.pixel(img, x, y), cx, cy);
+        if (isWhite(getPx(cx, cy - d18)) ||
+            isWhite(getPx(cx - d18, cy)) ||
+            isWhite(getPx(cx + d18, cy))) return false;
+        return isWhite(getPx(cx - d15, cy - d15)) &&
+               isWhite(getPx(cx + d15, cy - d15)) &&
+               isWhite(getPx(cx - d15, cy + d15)) &&
+               isWhite(getPx(cx + d15, cy + d15)) &&
+               isRed(getPx(cx, cy - d28)) &&
+               isRed(getPx(cx, cy + d28)) &&
+               isRed(getPx(cx - d32, cy)) &&
+               isRed(getPx(cx + d32, cy));
     }
 
     function findAnyCloseX(img) {
         if (!img) return null;
-        const quick = [
-            COORDS.shopCloseX, COORDS.lootbugCloseBotX, COORDS.lootbugCloseTopX,
-            { x: 720, y: 2944 }, { x: 720, y: 2964 }, { x: 1237, y: 693 }
-        ];
-        for (let i = 0; i < quick.length; i++) {
-            if (isCloseXAt(img, quick[i].x, quick[i].y)) return quick[i];
+        let d15 = Device.scaleLen(15);
+        let d18 = Device.scaleLen(18);
+        let d28 = Device.scaleLen(28);
+        let d32 = Device.scaleLen(32);
+        let w = img.getWidth(), h = img.getHeight();
+        let coords = Device.getCoords();
+
+        function checkPt(cx, cy) {
+            if (cx < d32 || cy < d28 || cx + d32 >= w || cy + d28 >= h) return false;
+            return isCloseXWithReader((px, py) => images.pixel(img, px, py), cx, cy, d15, d18, d28, d32);
         }
 
-        let bmp = getBitmapSafe(img);
-        if (bmp) {
-            try {
-                let bmpW = bmp.getWidth();
-                let bmpH = bmp.getHeight();
-                let sw = Math.min(bmpW - STRIP_X0, STRIP_W);
-                if (sw > 0 && bmpH > 300) {
-                    if (!stripBuf || stripBuf.length < sw * STRIP_MAX_H) {
-                        stripBuf = java.lang.reflect.Array.newInstance(java.lang.Integer.TYPE, sw * STRIP_MAX_H);
-                    }
-                    let yEndAll = Math.min(3030, bmpH - 1 - STRIP_MARGIN);
-                    for (let baseY = 360; baseY <= yEndAll; baseY += STRIP_STEP) {
-                        let scanEndY = Math.min(yEndAll, baseY + STRIP_STEP - 1);
-                        let yTop = Math.max(0, baseY - STRIP_MARGIN);
-                        let yBot = Math.min(bmpH - 1, scanEndY + STRIP_MARGIN);
-                        let sh = yBot - yTop + 1;
-                        bmp.getPixels(stripBuf, 0, sw, STRIP_X0, yTop, sw, sh);
+        const quick = [
+            coords.shopCloseX, coords.lootbugCloseBotX, coords.lootbugCloseTopX,
+            Device.mapPoint(720, 2944, "BOTTOM"),
+            Device.mapPoint(720, 2964, "BOTTOM"),
+            Device.mapPoint(1237, 693, "CENTER")
+        ];
+        for (let i = 0; i < quick.length; i++) {
+            let p = quick[i];
+            if (p && checkPt(p.x, p.y)) return { x: p.x, y: p.y };
+        }
 
-                        for (let y = baseY; y <= scanEndY; y += 8) {
-                            let rowOff = (y - yTop) * sw;
-                            for (let x = 60; x <= 1380; x += 8) {
-                                if (x >= 950 && y >= 2580) continue;
-                                if (!isWhite(stripBuf[rowOff + (x - STRIP_X0)])) continue;
-                                let hit = isCloseXWithReader(
-                                    (px, py) => stripBuf[(py - yTop) * sw + (px - STRIP_X0)],
-                                    x, y
-                                );
-                                if (hit) return { x: x, y: y };
-                            }
+        let step = Math.max(4, Device.scaleLen(8));
+        let xLeft = Math.max(0, Device.mapX(60) - d32);
+        let xScanStart = Math.max(d32, Device.mapX(60));
+        let xScanEnd = Math.min(w - 1 - d32, Device.mapX(1380));
+        let xRight = Math.min(w - 1, xScanEnd + d32);
+        let sw = xRight - xLeft + 1;
+        let skipX = Device.mapX(950);
+        let skipY = Device.mapY(2580, "BOTTOM");
+        let yStartAll = Math.max(d28, Device.mapY(360, "TOP"));
+        let yEndAll = Math.min(h - 1 - d28, Device.mapY(3030, "BOTTOM"));
+
+        let bmp = getBitmapSafe(img);
+        if (bmp && sw > 0 && yEndAll > yStartAll) {
+            try {
+                let stripStep = Math.max(120, Math.floor(320 / step) * step);
+                let maxStripH = stripStep + d28 * 2 + 16;
+                if (!stripBuf || stripBuf.length < sw * maxStripH) {
+                    stripBuf = java.lang.reflect.Array.newInstance(java.lang.Integer.TYPE, sw * maxStripH);
+                }
+                for (let baseY = yStartAll; baseY <= yEndAll; baseY += stripStep) {
+                    let scanEndY = Math.min(yEndAll, baseY + stripStep - 1);
+                    let yTop = Math.max(0, baseY - d28);
+                    let yBot = Math.min(h - 1, scanEndY + d28);
+                    let sh = yBot - yTop + 1;
+                    bmp.getPixels(stripBuf, 0, sw, xLeft, yTop, sw, sh);
+
+                    for (let y = baseY; y <= scanEndY; y += step) {
+                        let rowOff = (y - yTop) * sw;
+                        for (let x = xScanStart; x <= xScanEnd; x += step) {
+                            if (x >= skipX && y >= skipY) continue;
+                            if (!isWhite(stripBuf[rowOff + (x - xLeft)])) continue;
+                            let hit = isCloseXWithReader(
+                                (px, py) => stripBuf[(py - yTop) * sw + (px - xLeft)],
+                                x, y, d15, d18, d28, d32
+                            );
+                            if (hit) return { x: x, y: y };
                         }
                     }
-                    return null;
                 }
+                return null;
             } catch (e) {}
         }
 
-        // Резервный медленный вариант (если Bitmap недоступен)
-        for (let y = 360; y <= 3030; y += 8) {
-            for (let x = 60; x <= 1380; x += 8) {
-                if (x >= 950 && y >= 2580) continue;
-                if (isCloseXAt(img, x, y)) return { x: x, y: y };
+        for (let y = yStartAll; y <= yEndAll; y += step) {
+            for (let x = xScanStart; x <= xScanEnd; x += step) {
+                if (x >= skipX && y >= skipY) continue;
+                if (checkPt(x, y)) return { x: x, y: y };
             }
         }
         return null;
@@ -207,54 +246,66 @@ const Vision = (function() {
 
     function hasFreebieBadge(img) {
         if (!img) return false;
+        let s = Device.getScale();
+        let sh = Device.getCoord("shopButton");
+        let y = sh.y + 61 * s;
+        let dxs = [-29, 1, 31];
         let hits = 0;
-        const xs = [1180, 1210, 1240];
-        for (let i = 0; i < xs.length; i++) {
-            let c = images.pixel(img, xs[i], 3025);
-            let r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
-            if (r < 55 && (g - r) > 20 && (b - r) > 20) hits++;
+        for (let i = 0; i < dxs.length; i++) {
+            if (isFreebiePixel(safePx(img, sh.x + dxs[i] * s, y))) hits++;
         }
         return hits >= 2;
     }
 
     function findClaimButton(img) {
         if (!img) return null;
+        let w = img.getWidth(), h = img.getHeight();
+        let d15 = Device.scaleLen(15);
+        let d40 = Device.scaleLen(40);
+        let d70 = Device.scaleLen(70);
+        let step = Math.max(6, Device.scaleLen(12));
+
+        let x0 = Device.mapX(1135);
+        let x1 = Math.min(w - 1 - d15, Device.mapX(1315));
+        let y0 = Device.mapY(420, "TOP");
+        let y1 = Math.min(h - 1 - d40, Device.mapY(2730, "BOTTOM"));
+        let rw = (x1 + d15) - x0 + 1;
+        let rh = (y1 + d40) - y0 + 1;
+
+        if (rw <= d15 || rh <= d40) return null;
+
         let bmp = getBitmapSafe(img);
         if (bmp) {
             try {
-                let bmpW = bmp.getWidth();
-                let bmpH = bmp.getHeight();
-                if (bmpW >= CLAIM_X0 + CLAIM_W && bmpH >= CLAIM_Y0 + CLAIM_H) {
-                    if (!claimBuf) {
-                        claimBuf = java.lang.reflect.Array.newInstance(java.lang.Integer.TYPE, CLAIM_W * CLAIM_H);
-                    }
-                    bmp.getPixels(claimBuf, 0, CLAIM_W, CLAIM_X0, CLAIM_Y0, CLAIM_W, CLAIM_H);
-                    for (let y = 420; y <= 2730; y += 12) {
-                        let ry = y - CLAIM_Y0;
-                        let r0 = ry * CLAIM_W;
-                        let r15 = (ry + 15) * CLAIM_W;
-                        let r40 = (ry + 40) * CLAIM_W;
-                        for (let x = 1135; x <= 1315; x += 12) {
-                            let rx = x - CLAIM_X0;
-                            if (isClaimGreen(claimBuf[r0 + rx]) &&
-                                isClaimGreen(claimBuf[r15 + rx + 15]) &&
-                                isClaimGreen(claimBuf[r40 + rx + 15])) {
-                                return { x: Math.min(1300, x + 70), y: Math.min(2740, y + 40) };
-                            }
+                let needLen = rw * rh;
+                if (!claimBuf || claimBuf.length < needLen) {
+                    claimBuf = java.lang.reflect.Array.newInstance(java.lang.Integer.TYPE, needLen);
+                }
+                bmp.getPixels(claimBuf, 0, rw, x0, y0, rw, rh);
+                for (let y = y0; y <= y1; y += step) {
+                    let ry = y - y0;
+                    let r0 = ry * rw;
+                    let r15 = (ry + d15) * rw;
+                    let r40 = (ry + d40) * rw;
+                    for (let x = x0; x <= x1; x += step) {
+                        let rx = x - x0;
+                        if (isClaimGreen(claimBuf[r0 + rx]) &&
+                            isClaimGreen(claimBuf[r15 + rx + d15]) &&
+                            isClaimGreen(claimBuf[r40 + rx + d15])) {
+                            return { x: Math.min(w - 20, x + d70), y: Math.min(h - 20, y + d40) };
                         }
                     }
-                    return null;
                 }
+                return null;
             } catch (e) {}
         }
 
-        // Резервный вариант через images.pixel
-        for (let y = 420; y <= 2730; y += 12) {
-            for (let x = 1135; x <= 1315; x += 12) {
+        for (let y = y0; y <= y1; y += step) {
+            for (let x = x0; x <= x1; x += step) {
                 if (isClaimGreen(images.pixel(img, x, y)) &&
-                    isClaimGreen(images.pixel(img, x + 15, y + 15)) &&
-                    isClaimGreen(images.pixel(img, x + 15, y + 40))) {
-                    return { x: Math.min(1300, x + 70), y: Math.min(2740, y + 40) };
+                    isClaimGreen(images.pixel(img, x + d15, y + d15)) &&
+                    isClaimGreen(images.pixel(img, x + d15, y + d40))) {
+                    return { x: Math.min(w - 20, x + d70), y: Math.min(h - 20, y + d40) };
                 }
             }
         }
@@ -262,19 +313,16 @@ const Vision = (function() {
     }
 
     function hasEventOreAt(img, cx, cy) {
+        let s = Device.getScale();
+        let w = img.getWidth(), h = img.getHeight();
         let blk = 0;
         let bmp = getBitmapSafe(img);
-        if (bmp) {
-            for (let dy = -30; dy <= 30; dy += 10) {
-                for (let dx = -30; dx <= 30; dx += 10) {
-                    if (isDark(bmp.getPixel(cx + dx, cy + dy)) && ++blk >= 3) return true;
-                }
-            }
-            return false;
-        }
         for (let dy = -30; dy <= 30; dy += 10) {
+            let py = Math.max(0, Math.min(h - 1, Math.round(cy + dy * s)));
             for (let dx = -30; dx <= 30; dx += 10) {
-                if (isDark(images.pixel(img, cx + dx, cy + dy)) && ++blk >= 3) return true;
+                let px = Math.max(0, Math.min(w - 1, Math.round(cx + dx * s)));
+                let c = bmp ? bmp.getPixel(px, py) : images.pixel(img, px, py);
+                if (isDark(c) && ++blk >= 3) return true;
             }
         }
         return false;
@@ -283,10 +331,13 @@ const Vision = (function() {
     function scanEventOres(img) {
         let ores = [];
         if (!img) return ores;
-        const cols = [360, 1080];
+        let s = Device.getScale();
+        const cols = [Device.mapX(360), Device.mapX(1080)];
+        let rowStart = Device.mapY(862, "TOP");
+        let rowStep = Math.round(138 * s);
         for (let ci = 0; ci < cols.length; ci++) {
             for (let r = 0; r < 11; r++) {
-                let cy = 862 + r * 138;
+                let cy = rowStart + r * rowStep;
                 if (hasEventOreAt(img, cols[ci], cy)) ores.push({ x: cols[ci], y: cy });
             }
         }
@@ -331,7 +382,7 @@ const Vision = (function() {
         isEventFightOpen: isEventFightOpen,
         isEventSeasonalExpanded: isEventSeasonalExpanded,
         isLootbugOpen: isLootbugOpen,
-        isBuyCheckedActive: (img) => !!img && isRed(images.pixel(img, 530, 1435)),
+        isBuyCheckedActive: isBuyCheckedActive,
         isShopOpen: isShopOpen,
         findAnyCloseX: findAnyCloseX,
         hasFreebieBadge: hasFreebieBadge,

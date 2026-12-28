@@ -10,10 +10,11 @@ const utils = require("./utils.js");
 const formatDuration = utils.formatDuration;
 const formatMMSS = utils.formatMMSS;
 const setRoundedBg = utils.setRoundedBg;
+const Device = require("./device.js");
 
 const Hud = (function() {
     const WIDTH_SIDE_PX = Math.round(172 * C.DENSITY);
-    const WIDTH_TOP_PX  = Math.round(365 * C.DENSITY);
+    const WIDTH_TOP_PX  = Math.min(Device.getWidth(), Math.round(365 * C.DENSITY));
     const WIDTH_MINI_PX = Math.round(102 * C.DENSITY);
     let activeWinWidthPx = WIDTH_SIDE_PX;
 
@@ -164,8 +165,8 @@ const Hud = (function() {
     }
 
     function clampPos(x, y, wPx) {
-        let maxX = Math.max(0, C.SCREEN_W - wPx);
-        let maxY = Math.max(0, C.SCREEN_H - Math.round(60 * C.DENSITY));
+        let maxX = Math.max(0, Device.getWidth() - wPx);
+        let maxY = Math.max(0, Device.getHeight() - Math.round(60 * C.DENSITY));
         return {
             x: Math.max(0, Math.min(maxX, Math.round(x))),
             y: Math.max(0, Math.min(maxY, Math.round(y)))
@@ -245,7 +246,6 @@ const Hud = (function() {
     }
 
     function updateTelemetry() {
-        // Оптимизация: не трогаем скрытый макет и свёрнутую статистику
         if (state.isHudMinimized || !state.isDrawerOpen) return;
 
         let style = (state.hudStyle === "TOP") ? "TOP" : "SIDE";

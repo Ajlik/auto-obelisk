@@ -1,8 +1,8 @@
 {
   "assets": [],
   "build": {
-    "build_id": "290",
-    "build_number": 290,
+    "build_id": "300",
+    "build_number": 300,
     "build_time": 1766284800000,
     "release": false
   },
@@ -23,6 +23,6 @@
   },
   "packageName": "com.autobombs.iom",
   "scripts": {},
-  "versionCode": 290,
-  "versionName": "2.9.0"
+  "versionCode": 300,
+  "versionName": "3.0.0"
 }

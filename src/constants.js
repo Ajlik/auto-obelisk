@@ -1,37 +1,49 @@
-// Константы, координаты и значения по умолчанию (Idle Obelisk Miner — Pixel 7 Pro 1440x3120)
+// Константы, эталонные координаты (Pixel 7 Pro 1440x3120) с якорями и настройки
 
-const APP_VERSION = "v 2.9";
+const APP_VERSION = "v 3.0";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
+const DEVICE_CAL_STORAGE = "iom_device_cal_v30";
 const DENSITY = context.getResources().getDisplayMetrics().density;
 const SCREEN_W = device.width || 1440;
 const SCREEN_H = device.height || 3120;
 
-const COORDS = {
-    tabBombs:            { x: 1291, y: 2595 },
-    tabItems:            { x: 1291, y: 2792 },
-    fireModeToggle:      { x: 1074, y: 2670 },
-    actionButton:        { x: 1035, y: 2802 },
-    mineCenter:          { x: 720,  y: 1280 },
-    bombOfPlenty:        { x: 497,  y: 2502 },
-    transmuterBomb:      { x: 1106, y: 2514 },
-    gemBomb:             { x: 193,  y: 2333 },
-    cherryBomb:          { x: 345,  y: 2333 },
-    batteryBomb:         { x: 497,  y: 2333 },
-    d20Bomb:             { x: 649,  y: 2333 },
-    infinityBomb:        { x: 954,  y: 2505 },
-    chargeMagnet:        { x: 800,  y: 2365 },
-    shopButton:          { x: 1209, y: 2964 },
-    shopCloseX:          { x: 892,  y: 2964 },
-    lootbugSpot:         { x: 1075, y: 1510 },
-    lootbugBuyChecked:   { x: 621,  y: 1410 },
-    lootbugCloseBotX:    { x: 719,  y: 2944 },
-    lootbugCloseTopX:    { x: 1237, y: 693  },
-    eventButton:         { x: 1340, y: 1905 },
-    eventCloseX:         { x: 892,  y: 2964 },
-    eventTabFight:       { x: 144,  y: 2770 },
-    eventSeasonalToggle: { x: 1220, y: 647  }
+const BASE_W = 1440;
+const BASE_H = 3120;
+
+// Эталонные координаты Pixel 7 Pro (1440x3120) + тип якоря для других экранов:
+// "BOTTOM" — от нижнего края, "TOP" — от верхнего края, "CENTER" — от центра
+const BASE_COORDS = {
+    tabBombs:            { x: 1291, y: 2595, anchor: "BOTTOM" },
+    tabItems:            { x: 1291, y: 2792, anchor: "BOTTOM" },
+    fireModeToggle:      { x: 1074, y: 2670, anchor: "BOTTOM" },
+    actionButton:        { x: 1035, y: 2802, anchor: "BOTTOM" },
+    mineCenter:          { x: 720,  y: 1280, anchor: "CENTER" },
+    bombOfPlenty:        { x: 497,  y: 2502, anchor: "BOTTOM" },
+    transmuterBomb:      { x: 1106, y: 2514, anchor: "BOTTOM" },
+    gemBomb:             { x: 193,  y: 2333, anchor: "BOTTOM" },
+    cherryBomb:          { x: 345,  y: 2333, anchor: "BOTTOM" },
+    batteryBomb:         { x: 497,  y: 2333, anchor: "BOTTOM" },
+    d20Bomb:             { x: 649,  y: 2333, anchor: "BOTTOM" },
+    infinityBomb:        { x: 954,  y: 2505, anchor: "BOTTOM" },
+    chargeMagnet:        { x: 800,  y: 2365, anchor: "BOTTOM" },
+    shopButton:          { x: 1209, y: 2964, anchor: "BOTTOM" },
+    shopCloseX:          { x: 892,  y: 2964, anchor: "BOTTOM" },
+    lootbugSpot:         { x: 1075, y: 1510, anchor: "CENTER" },
+    lootbugBuyChecked:   { x: 621,  y: 1410, anchor: "CENTER" },
+    lootbugCloseBotX:    { x: 719,  y: 2944, anchor: "BOTTOM" },
+    lootbugCloseTopX:    { x: 1237, y: 693,  anchor: "CENTER" },
+    eventButton:         { x: 1340, y: 1905, anchor: "BOTTOM" },
+    eventCloseX:         { x: 892,  y: 2964, anchor: "BOTTOM" },
+    eventTabFight:       { x: 144,  y: 2770, anchor: "BOTTOM" },
+    eventSeasonalToggle: { x: 1220, y: 647,  anchor: "TOP"    }
 };
+
+// Простая карта {x, y} для обратной совместимости
+const COORDS = {};
+for (let k in BASE_COORDS) {
+    COORDS[k] = { x: BASE_COORDS[k].x, y: BASE_COORDS[k].y };
+}
 
 const DEFAULT_SETTINGS = {
     cherryTarget: "BATTERY",
@@ -55,8 +67,8 @@ const DEFAULT_SETTINGS = {
     farmFinishFixedTaps: 6,
     farmFinishTapDelayMs: 45,
     holdTarget: "MINE",
-    holdCustomX: 720,
-    holdCustomY: 1280,
+    holdCustomX: Math.round(SCREEN_W / 2),
+    holdCustomY: Math.round(SCREEN_H * 0.41),
     holdMethod: "HOLD",
     holdDurationMs: 2500,
     holdGapMs: 80,
@@ -103,9 +115,13 @@ module.exports = {
     APP_VERSION: APP_VERSION,
     GAME_PACKAGE: GAME_PACKAGE,
     STORAGE_NAME: STORAGE_NAME,
+    DEVICE_CAL_STORAGE: DEVICE_CAL_STORAGE,
     DENSITY: DENSITY,
     SCREEN_W: SCREEN_W,
     SCREEN_H: SCREEN_H,
+    BASE_W: BASE_W,
+    BASE_H: BASE_H,
+    BASE_COORDS: BASE_COORDS,
     COORDS: COORDS,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     DEFAULT_LIFETIME: DEFAULT_LIFETIME
