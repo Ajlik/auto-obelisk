@@ -1,4 +1,6 @@
-// авто бомбы v 2.6.8 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+
+
+// авто бомбы v 2.7 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,10 +12,12 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.6.8";
+const APP_VERSION = "v 2.7";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
+const SCREEN_W = device.width || 1440;
+const SCREEN_H = device.height || 3120;
 
 const COORDS = {
     tabBombs:            { x: 1291, y: 2595 },
@@ -44,14 +48,19 @@ const COORDS = {
 const DEFAULT_SETTINGS = {
     cherryTarget: "BATTERY",          // "BATTERY" | "GEM" | "D20"
     comboRepeats: 5,
-    magnetClicks: 3,
+    magnetClicks: 3,                  // 0 = не открывать вкладку предметов
     shotsPerBomb: 1,
+    chargeStartGem: true,
+    chargeStartInfinity: true,
+    chargeUseD20: true,
+    chargeEndGem: true,
+    chargeEndInfinity: true,
     floorRespawnDelay: 400,
     farmSwitchDelayMs: 40,
     clickDelay: 110,
-    farmFinishOresEnabled: true,      // Добивать руду киркой (фикс. удары)
-    farmFinishFixedTaps: 6,           // Сколько ударов делать в центр после бомб
-    farmFinishTapDelayMs: 45,         // Пауза между ударами кирки (мс)
+    farmFinishOresEnabled: true,
+    farmFinishFixedTaps: 6,
+    farmFinishTapDelayMs: 45,
     autoFarmMinutes: 15,
     autoChargeCycles: 1,
     autoFreebiesEnabled: true,
@@ -61,6 +70,8 @@ const DEFAULT_SETTINGS = {
     lootbugBuyChecked: true,
     oledCurtainEnabled: true,
     oledCurtainOpacity: 95,
+    hudDimEnabled: true,
+    hudDimOpacity: 30,
     dimScreenEnabled: true,
     autoCollapseOnStart: true,
     safetyCheckEnabled: true,
@@ -69,10 +80,11 @@ const DEFAULT_SETTINGS = {
     batteryGuardEnabled: true,
     batteryMinPercent: 15,
     sleepTimerMinutes: 0,
+    sleepAction: "PAUSE",             // "PAUSE" | "EXIT" | "PROFILE"
+    sleepTargetProfileId: "",
     eventCollectOres: true,
     eventOreSwipeMode: false,
     eventOreHoldMs: 100,
-    eventCatchSnowflakes: true,
     eventAutoCollapseSeasonal: true,
     eventLoopDelayMs: 250,
     eventHybridBombMinutes: 0
@@ -80,12 +92,18 @@ const DEFAULT_SETTINGS = {
 
 const DEFAULT_LIFETIME = {
     totalMs: 0, farmThrows: 0, farmFinished: 0, chargeCycles: 0,
-    lootbugs: 0, freebies: 0, eventOres: 0, eventFlakes: 0
+    lootbugs: 0, freebies: 0, eventOres: 0
 };
 
 const state = {
     isPaused: true,
     isDrawerOpen: true,
+    isHudMinimized: false,
+    isMenuOpen: false,
+    hudStyle: "SIDE",                 // "SIDE" | "TOP"
+    statsTab: 0,                      // 0 = Сессия, 1 = Темп/ч, 2 = Всего
+    hudBrightUntilMs: 0,
+    isHudCurrentlyDim: false,
     currentMode: "AUTO",
     autoPhase: "FARM",
     autoFarmElapsedMs: 0,
@@ -103,9 +121,12 @@ const state = {
     lastLifetimeSaveMs: Date.now(),
     fireSyncGeneration: 0,
     justResumedAt: 0,
+    insideItemsTab: false,
+    debugOverlayEnabled: false,
+    debugDryRun: false,
     stats: {
         activeMs: 0, farmThrows: 0, farmFinished: 0, chargeCycles: 0,
-        lootbugs: 0, freebies: 0, eventOres: 0, eventFlakes: 0
+        lootbugs: 0, freebies: 0, eventOres: 0
     }
 };
 
@@ -146,7 +167,7 @@ const Storage = (function() {
             },
             {
                 id: "prof_night", name: "🌙 Ночной OLED", mode: "AUTO",
-                settings: cloneSettings({ oledCurtainOpacity: 100, sleepTimerMinutes: 240 })
+                settings: cloneSettings({ oledCurtainOpacity: 100, hudDimOpacity: 20, sleepTimerMinutes: 240 })
             }
         ];
     }
@@ -169,10 +190,10 @@ const Storage = (function() {
         for (let i = 0; i < profiles.length; i++) {
             if (profiles[i].id === id) return profiles[i];
         }
-        return profiles[0];
+        return null;
     }
 
-    let activeProfile = findProfile(activeId);
+    let activeProfile = findProfile(activeId) || profiles[0];
     activeId = activeProfile.id;
     const config = cloneSettings(activeProfile.settings);
 
@@ -182,11 +203,15 @@ const Storage = (function() {
         lifetime[k] = (savedLife && typeof savedLife[k] === "number") ? savedLife[k] : 0;
     }
 
-    const screenW = device.width || 1440;
-    const defaultHudX = Math.max(0, Math.round((screenW - 365 * DENSITY) / 2));
+    const defaultPos = {
+        SIDE: { x: Math.round(10 * DENSITY), y: Math.round(230 * DENSITY) },
+        TOP:  { x: Math.max(0, Math.round((SCREEN_W - 365 * DENSITY) / 2)), y: 0 },
+        MINI: { x: Math.round(10 * DENSITY), y: Math.round(230 * DENSITY) }
+    };
 
     return {
         getProfiles: () => profiles,
+        findProfile: findProfile,
         getActiveProfile: () => activeProfile,
         getActiveId: () => activeId,
         getConfig: () => config,
@@ -218,16 +243,23 @@ const Storage = (function() {
             for (let k in DEFAULT_LIFETIME) lifetime[k] = 0;
             this.saveLifetime();
         },
-        getHudPos: function() {
-            return db.get("hudPos_v261", { x: defaultHudX, y: 0 });
+        getHudStyle: function() {
+            let s = db.get("hudStyle_v27", "SIDE");
+            return (s === "TOP" || s === "SIDE") ? s : "SIDE";
         },
-        saveHudPos: function(x, y) {
-            db.put("hudPos_v261", { x: Math.round(x), y: Math.round(y) });
+        saveHudStyle: function(style) {
+            db.put("hudStyle_v27", style);
         },
-        resetHudPos: function() {
-            let p = { x: defaultHudX, y: 0 };
-            db.put("hudPos_v261", p);
-            return p;
+        getHudPos: function(kind) {
+            let def = defaultPos[kind] || defaultPos.SIDE;
+            if (kind === "TOP") return db.get("hudPos_TOP_v27", db.get("hudPos_v261", def));
+            return db.get("hudPos_" + kind + "_v27", def);
+        },
+        saveHudPos: function(kind, x, y) {
+            db.put("hudPos_" + kind + "_v27", { x: Math.round(x), y: Math.round(y) });
+        },
+        resetAllHudPos: function() {
+            for (let k in defaultPos) db.put("hudPos_" + k + "_v27", defaultPos[k]);
         }
     };
 })();
@@ -235,15 +267,219 @@ const Storage = (function() {
 const config = Storage.getConfig();
 const lifetimeStats = Storage.getLifetime();
 state.currentMode = Storage.getActiveProfile().mode || "AUTO";
+state.hudStyle = Storage.getHudStyle();
 
 // ============================================================================
-// 3. ЭКРАН, ЯРКОСТЬ И OLED-ШТОРКА (Screen)
+// 3. ЭКРАН, ПОЛНОЭКРАННАЯ ШТОРКА И ВИЗУАЛЬНАЯ ОТЛАДКА (Screen & DebugOverlay)
 // ============================================================================
+
+function applyFullscreenWindowFlags(view) {
+    try {
+        view.post(function() {
+            try {
+                let WM = android.view.WindowManager.LayoutParams;
+                let root = view.getRootView();
+                let lp = root.getLayoutParams();
+                if (lp) {
+                    lp.flags = lp.flags | WM.FLAG_LAYOUT_IN_SCREEN | WM.FLAG_LAYOUT_NO_LIMITS;
+                    if (android.os.Build.VERSION.SDK_INT >= 28) {
+                        lp.layoutInDisplayCutoutMode = (android.os.Build.VERSION.SDK_INT >= 30) ? 3 : 1;
+                    }
+                    lp.x = 0;
+                    lp.y = 0;
+                    lp.width = SCREEN_W;
+                    lp.height = SCREEN_H;
+                    context.getSystemService(android.content.Context.WINDOW_SERVICE).updateViewLayout(root, lp);
+                }
+            } catch (e) {}
+        });
+    } catch (e) {}
+}
+
+const DebugOverlay = (function() {
+    let win = null;
+    let tempHidden = false;
+    let lastClick = null;
+    let detectedOres = [];
+    let statusLine = "Ожидание проверки экрана...";
+
+    let pCircle = new android.graphics.Paint();
+    pCircle.setAntiAlias(true);
+    pCircle.setStyle(android.graphics.Paint.Style.STROKE);
+    pCircle.setStrokeWidth(3);
+
+    let pFill = new android.graphics.Paint();
+    pFill.setAntiAlias(true);
+    pFill.setStyle(android.graphics.Paint.Style.FILL);
+
+    let pText = new android.graphics.Paint();
+    pText.setAntiAlias(true);
+    pText.setTextSize(26);
+    pText.setFakeBoldText(true);
+
+    let pBadge = new android.graphics.Paint();
+    pBadge.setAntiAlias(true);
+    pBadge.setStyle(android.graphics.Paint.Style.FILL);
+    pBadge.setColor(colors.parseColor("#CC0F172A"));
+
+    let pBadgeStroke = new android.graphics.Paint();
+    pBadgeStroke.setAntiAlias(true);
+    pBadgeStroke.setStyle(android.graphics.Paint.Style.STROKE);
+    pBadgeStroke.setStrokeWidth(2);
+    pBadgeStroke.setColor(colors.parseColor("#38BDF8"));
+
+    let locArr = java.lang.reflect.Array.newInstance(java.lang.Integer.TYPE, 2);
+
+    function drawPoint(canvas, ox, oy, pt, label, colorHex) {
+        let x = pt.x - ox, y = pt.y - oy;
+        pCircle.setColor(colors.parseColor(colorHex));
+        canvas.drawCircle(x, y, 16, pCircle);
+        pFill.setColor(colors.parseColor(colorHex));
+        canvas.drawCircle(x, y, 5, pFill);
+        pText.setColor(colors.parseColor(colorHex));
+        pText.setTextSize(22);
+        canvas.drawText(label, x + 20, y + 8, pText);
+    }
+
+    function drawBox(canvas, ox, oy, x1, y1, x2, y2, label, colorHex) {
+        pCircle.setColor(colors.parseColor(colorHex));
+        canvas.drawRect(x1 - ox, y1 - oy, x2 - ox, y2 - oy, pCircle);
+        if (label) {
+            pText.setColor(colors.parseColor(colorHex));
+            pText.setTextSize(22);
+            canvas.drawText(label, x1 - ox + 6, y1 - oy - 8, pText);
+        }
+    }
+
+    function createWin() {
+        if (win) return;
+        win = floaty.rawWindow(<frame id="dbgWrap" w="*" h="*"><canvas id="dbgCanvas" w="*" h="*"/></frame>);
+        win.setSize(SCREEN_W, SCREEN_H);
+        win.setPosition(0, 0);
+        win.setTouchable(false);
+        applyFullscreenWindowFlags(win.dbgWrap);
+
+        ui.run(() => {
+            try {
+                win.dbgCanvas.setMaxFps(10);
+                win.dbgCanvas.on("draw", function(canvas) {
+                    try {
+                        canvas.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR);
+                        if (!state.debugOverlayEnabled || tempHidden) return;
+
+                        win.dbgCanvas.getLocationOnScreen(locArr);
+                        let ox = locArr[0] || 0;
+                        let oy = locArr[1] || 0;
+
+                        let bx1 = 40 - ox, by1 = 155 - oy, bx2 = 1400 - ox, by2 = 235 - oy;
+                        canvas.drawRoundRect(new android.graphics.RectF(bx1, by1, bx2, by2), 14, 14, pBadge);
+                        canvas.drawRoundRect(new android.graphics.RectF(bx1, by1, bx2, by2), 14, 14, pBadgeStroke);
+                        pText.setColor(colors.parseColor(state.debugDryRun ? "#FBBF24" : "#38BDF8"));
+                        pText.setTextSize(26);
+                        let prefix = state.debugDryRun ? "[ТЕСТ БЕЗ КЛИКОВ] " : "[ОТЛАДКА] ";
+                        canvas.drawText(prefix + statusLine, bx1 + 18, by1 + 50, pText);
+
+                        if (state.currentMode === "EVENT") {
+                            drawPoint(canvas, ox, oy, COORDS.eventButton, "Event", "#EC4899");
+                            drawPoint(canvas, ox, oy, COORDS.eventCloseX, "CloseX", "#F87171");
+                            drawPoint(canvas, ox, oy, COORDS.eventTabFight, "Fight", "#F472B6");
+                            drawPoint(canvas, ox, oy, COORDS.eventSeasonalToggle, "Seasonal", "#FB923C");
+                            drawBox(canvas, ox, oy, 115, 2740, 175, 2795, "FightZone", "#A855F7");
+                            drawBox(canvas, ox, oy, 480, 740, 920, 1120, "SeasonalBody", "#FB923C");
+
+                            const cols = [360, 1080];
+                            for (let ci = 0; ci < cols.length; ci++) {
+                                for (let r = 0; r < 11; r++) {
+                                    let cx = cols[ci], cy = 862 + r * 138;
+                                    let isOre = false;
+                                    for (let k = 0; k < detectedOres.length; k++) {
+                                        if (detectedOres[k].x === cx && detectedOres[k].y === cy) { isOre = true; break; }
+                                    }
+                                    drawBox(canvas, ox, oy, cx - 30, cy - 30, cx + 30, cy + 30,
+                                        isOre ? "РУДА" : "", isOre ? "#22C55E" : "#64748B");
+                                }
+                            }
+                        } else {
+                            drawPoint(canvas, ox, oy, COORDS.mineCenter, "Кирка", "#38BDF8");
+                            drawPoint(canvas, ox, oy, COORDS.transmuterBomb, "Transmuter", "#60A5FA");
+                            drawPoint(canvas, ox, oy, COORDS.bombOfPlenty, "Plenty", "#60A5FA");
+                            drawPoint(canvas, ox, oy, COORDS.gemBomb, "Gem", "#C084FC");
+                            drawPoint(canvas, ox, oy, COORDS.cherryBomb, "Cherry", "#F472B6");
+                            drawPoint(canvas, ox, oy, COORDS.batteryBomb, "Battery", "#4ADE80");
+                            drawPoint(canvas, ox, oy, COORDS.d20Bomb, "D20", "#FBBF24");
+                            drawPoint(canvas, ox, oy, COORDS.infinityBomb, "Infinity", "#E879F9");
+                            drawPoint(canvas, ox, oy, COORDS.chargeMagnet, "Magnet", "#2DD4BF");
+                            drawPoint(canvas, ox, oy, COORDS.tabBombs, "TabBombs", "#94A3B8");
+                            drawPoint(canvas, ox, oy, COORDS.tabItems, "TabItems", "#94A3B8");
+                            drawPoint(canvas, ox, oy, COORDS.fireModeToggle, "FireToggle", "#FACC15");
+                            drawPoint(canvas, ox, oy, COORDS.actionButton, "FIRE!", "#F87171");
+                            drawPoint(canvas, ox, oy, COORDS.lootbugSpot, "Жук", "#A3E635");
+                            drawPoint(canvas, ox, oy, COORDS.shopButton, "Магазин", "#2DD4BF");
+
+                            drawBox(canvas, ox, oy, 1050, 2635, 1105, 2675, "FireIcon", "#FACC15");
+                            drawBox(canvas, ox, oy, 1018, 2648, 1128, 2664, "BombTab", "#F87171");
+                            drawBox(canvas, ox, oy, 1170, 3015, 1250, 3035, "Freebie", "#2DD4BF");
+                            drawBox(canvas, ox, oy, 1135, 420, 1315, 2730, "ClaimScan", "#22C55E");
+                        }
+
+                        if (lastClick && (Date.now() - lastClick.at < 750)) {
+                            let age = (Date.now() - lastClick.at) / 750;
+                            let r = 18 + Math.round(age * 34);
+                            let clr = lastClick.dry ? "#FBBF24" : "#EF4444";
+                            pCircle.setColor(colors.parseColor(clr));
+                            canvas.drawCircle(lastClick.x - ox, lastClick.y - oy, r, pCircle);
+                            pText.setColor(colors.parseColor(clr));
+                            pText.setTextSize(26);
+                            canvas.drawText((lastClick.dry ? "◎ " : "⚡ ") + (lastClick.label || "Клик"),
+                                lastClick.x - ox + 26, lastClick.y - oy - 14, pText);
+                        }
+                    } catch (e) {}
+                });
+            } catch (e) {}
+        });
+    }
+
+    function destroyWin() {
+        if (!win) return;
+        try { win.close(); } catch (e) {}
+        win = null;
+    }
+
+    return {
+        sync: function() {
+            if (state.debugOverlayEnabled) createWin();
+            else destroyWin();
+        },
+        isVisibleNow: function() {
+            return !!win && state.debugOverlayEnabled && !tempHidden;
+        },
+        setTempHidden: function(hide) {
+            tempHidden = hide;
+            if (!win) return;
+            ui.run(() => {
+                try { win.dbgCanvas.setVisibility(hide ? 8 : 0); } catch (e) {}
+            });
+        },
+        recordClick: function(x, y, label, dry) {
+            if (!state.debugOverlayEnabled) return;
+            lastClick = { x: x, y: y, label: label, at: Date.now(), dry: !!dry };
+        },
+        setStatus: function(txt) {
+            statusLine = txt;
+        },
+        setDetectedOres: function(list) {
+            detectedOres = list || [];
+        },
+        close: destroyWin
+    };
+})();
 
 const Screen = (function() {
     let curtain = floaty.rawWindow(<frame id="oledCurtain" w="*" h="*" bg="#F2000000" visibility="gone"/>);
-    curtain.setSize(-1, -1);
+    curtain.setSize(SCREEN_W, SCREEN_H);
+    curtain.setPosition(0, 0);
     curtain.setTouchable(false);
+    applyFullscreenWindowFlags(curtain.oledCurtain);
 
     let isDimmed = false;
     let savedBrightness = device.getBrightness();
@@ -260,6 +496,7 @@ const Screen = (function() {
             if (show) {
                 curtain.oledCurtain.setBackgroundColor(colors.parseColor(opacityToHex(config.oledCurtainOpacity)));
                 curtain.oledCurtain.setVisibility(0);
+                applyFullscreenWindowFlags(curtain.oledCurtain);
             } else {
                 curtain.oledCurtain.setVisibility(8);
             }
@@ -306,41 +543,38 @@ const Screen = (function() {
         },
         close: function() {
             this.restore();
+            DebugOverlay.close();
             try { curtain.close(); } catch (e) {}
         },
-        captureClean: function() {
-            let unhide = (!state.isPaused && config.oledCurtainEnabled && tempHideDepth === 0);
-            if (unhide) {
-                tempHideDepth++;
-                setCurtainVisible(false);
-                sleep(160);
-            }
-            let img = rawCapture();
-            if (unhide) {
-                tempHideDepth--;
-                syncCurtain();
-            }
-            return img;
-        },
         withCurtainHidden: function(fn) {
-            let shown = (!state.isPaused && config.oledCurtainEnabled);
+            let curtainWasOn = (!state.isPaused && config.oledCurtainEnabled);
+            let dbgWasOn = DebugOverlay.isVisibleNow();
             tempHideDepth++;
-            if (shown && tempHideDepth === 1) {
-                setCurtainVisible(false);
+            if (tempHideDepth === 1 && (curtainWasOn || dbgWasOn)) {
+                if (curtainWasOn) setCurtainVisible(false);
+                if (dbgWasOn) DebugOverlay.setTempHidden(true);
                 sleep(160);
             }
             try {
                 return fn(rawCapture);
             } finally {
                 tempHideDepth--;
-                syncCurtain();
+                if (tempHideDepth === 0) {
+                    if (dbgWasOn) DebugOverlay.setTempHidden(false);
+                    syncCurtain();
+                }
             }
+        },
+        captureClean: function() {
+            return this.withCurtainHidden(function(raw) {
+                return raw();
+            });
         }
     };
 })();
 
 // ============================================================================
-// 4. ВЕРХНЯЯ ПАНЕЛЬ HUD С ВЫРЕЗОМ ПОД КАМЕРУ (Hud)
+// 4. ПЛАВАЮЩАЯ ПАНЕЛЬ HUD: БОКОВАЯ ПЛИТКА / ВЕРХНЯЯ С ВЫРЕЗОМ / МИНИ (Hud)
 // ============================================================================
 
 function formatDuration(secFloat) {
@@ -367,102 +601,245 @@ const Hud = (function() {
         view.setBackground(gd);
     }
 
-    const hudWidthPx = Math.round(365 * DENSITY);
+    const WIDTH_SIDE_PX = Math.round(172 * DENSITY);
+    const WIDTH_TOP_PX  = Math.round(365 * DENSITY);
+    const WIDTH_MINI_PX = Math.round(102 * DENSITY);
+    let activeWinWidthPx = WIDTH_SIDE_PX;
 
     let win = floaty.rawWindow(
-        <vertical id="rootBox" w="365dp">
-            <horizontal id="topBar" w="365dp" gravity="center_vertical">
-                <horizontal id="leftWing" w="152dp" h="28dp" padding="3dp" gravity="center_vertical">
-                    <text id="dragHandle" text="⠿" textSize="12sp" textColor="#94A3B8" gravity="center" w="18dp" h="22dp"/>
-                    <button id="btnToggle" text="▶" textSize="10sp" textColor="#FFFFFF" gravity="center" w="32dp" h="22dp" padding="0dp" marginRight="2dp"/>
-                    <button id="btnMode" text="💣 Фарм" textSize="9sp" textColor="#FFFFFF" gravity="center" layout_weight="1" h="22dp" padding="0dp"/>
-                </horizontal>
+        <frame id="rootBox">
+            <vertical id="sideBox" w="172dp">
+                <vertical id="sideMainCard" w="172dp" padding="5dp">
+                    <horizontal w="*" h="24dp" gravity="center_vertical" marginBottom="3dp">
+                        <text id="sDragHandle" text="⠿" textSize="13sp" textColor="#94A3B8" gravity="center" w="20dp" h="22dp"/>
+                        <text id="sStatusDot" text="● ПАУЗА" textSize="9sp" textColor="#F59E0B" layout_weight="1" maxLines="1"/>
+                        <button id="sBtnStyle" text="◧" textSize="10sp" textColor="#CBD5E1" gravity="center" w="24dp" h="20dp" padding="0dp" marginRight="2dp"/>
+                        <button id="sBtnMin" text="—" textSize="10sp" textColor="#CBD5E1" gravity="center" w="24dp" h="20dp" padding="0dp"/>
+                    </horizontal>
+                    <horizontal w="*" h="26dp" gravity="center_vertical" marginBottom="3dp">
+                        <button id="sBtnToggle" text="▶" textSize="11sp" textColor="#FFFFFF" gravity="center" w="36dp" h="24dp" padding="0dp" marginRight="3dp"/>
+                        <button id="sBtnMode" text="🔄 Авто" textSize="9sp" textColor="#FFFFFF" gravity="center" layout_weight="1" h="24dp" padding="0dp" marginRight="3dp"/>
+                        <button id="sBtnCurtain" text="🌑" textSize="10sp" textColor="#FFFFFF" gravity="center" w="32dp" h="24dp" padding="0dp"/>
+                    </horizontal>
+                    <horizontal w="*" h="26dp" gravity="center_vertical">
+                        <button id="sBtnDrawer" text="📊" textSize="10sp" textColor="#FFFFFF" gravity="center" layout_weight="1" h="24dp" padding="0dp" marginRight="3dp"/>
+                        <button id="sBtnProfiles" text="🎛" textSize="10sp" textColor="#FFFFFF" gravity="center" layout_weight="1" h="24dp" padding="0dp" marginRight="3dp"/>
+                        <button id="sBtnSettings" text="⚙" textSize="10sp" textColor="#FFFFFF" gravity="center" layout_weight="1" h="24dp" padding="0dp" marginRight="3dp"/>
+                        <button id="sBtnExit" text="✖" textSize="10sp" textColor="#FECACA" gravity="center" layout_weight="1" h="24dp" padding="0dp"/>
+                    </horizontal>
+                    <vertical id="sDrawerCard" w="*" marginTop="4dp" paddingTop="4dp">
+                        <horizontal gravity="center_vertical" marginBottom="2dp">
+                            <text id="sTxtProfile" text="📌 Профиль" textSize="9sp" textColor="#93C5FD" layout_weight="1" maxLines="1" ellipsize="end"/>
+                            <text id="sTxtTimer" text="00:00:00" textSize="9sp" textColor="#E2E8F0"/>
+                        </horizontal>
+                        <text id="sTxtStats" text="Сессия: 💣0" textSize="9sp" textColor="#CBD5E1" maxLines="1" ellipsize="end" marginBottom="2dp"/>
+                        <horizontal gravity="center_vertical">
+                            <text id="sTxtAutoInfo" text="Режим" textSize="8sp" textColor="#5EEAD4" layout_weight="1" maxLines="1"/>
+                            <text id="sTxtSleepInfo" text="" textSize="8sp" textColor="#FBBF24" visibility="gone"/>
+                        </horizontal>
+                        <frame id="sProgressBg" w="162dp" h="4dp" marginTop="3dp">
+                            <view id="sProgressFill" w="0dp" h="4dp"/>
+                        </frame>
+                    </vertical>
+                </vertical>
+            </vertical>
 
-                <view id="camGap" w="64dp" h="28dp"/>
-
-                <horizontal id="rightWing" w="149dp" h="28dp" padding="3dp" gravity="center_vertical">
-                    <button id="btnCurtain" text="🌑" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
-                    <button id="btnDrawer" text="📊" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
-                    <button id="btnProfiles" text="🎛" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
-                    <button id="btnSettings" text="⚙" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
-                    <button id="btnExit" text="✖" textSize="10sp" textColor="#FECACA" gravity="center" w="27dp" h="22dp" padding="0dp"/>
-                </horizontal>
+            <horizontal id="miniBox" w="102dp" h="30dp" padding="3dp" gravity="center_vertical" visibility="gone">
+                <text id="mDragHandle" text="⠿" textSize="13sp" textColor="#94A3B8" gravity="center" w="20dp" h="24dp"/>
+                <button id="mBtnToggle" text="▶" textSize="11sp" textColor="#FFFFFF" gravity="center" w="36dp" h="24dp" padding="0dp" marginRight="3dp"/>
+                <button id="mBtnExpand" text="⬜" textSize="10sp" textColor="#E2E8F0" gravity="center" w="34dp" h="24dp" padding="0dp"/>
             </horizontal>
 
-            <vertical id="drawerCard" w="365dp" padding="5dp" marginTop="2dp">
-                <horizontal gravity="center_vertical" marginBottom="2dp">
-                    <text id="txtStatusDot" text="● ПАУЗА" textSize="9sp" textColor="#F59E0B" marginRight="6dp"/>
-                    <text id="txtProfile" text="📌 Профиль" textSize="9sp" textColor="#93C5FD" layout_weight="1" maxLines="1" ellipsize="end"/>
-                    <text id="txtSleepInfo" text="" textSize="9sp" textColor="#FBBF24" visibility="gone" marginRight="8dp"/>
-                    <text id="txtTimer" text="00:00:00" textSize="9sp" textColor="#E2E8F0"/>
+            <vertical id="topBox" w="365dp" visibility="gone">
+                <horizontal id="topBar" w="365dp" gravity="center_vertical">
+                    <horizontal id="leftWing" w="152dp" h="28dp" padding="3dp" gravity="center_vertical">
+                        <text id="tDragHandle" text="⠿" textSize="12sp" textColor="#94A3B8" gravity="center" w="18dp" h="22dp"/>
+                        <button id="tBtnToggle" text="▶" textSize="10sp" textColor="#FFFFFF" gravity="center" w="30dp" h="22dp" padding="0dp" marginRight="2dp"/>
+                        <button id="tBtnMode" text="💣 Фарм" textSize="9sp" textColor="#FFFFFF" gravity="center" layout_weight="1" h="22dp" padding="0dp" marginRight="2dp"/>
+                        <button id="tBtnMin" text="—" textSize="9sp" textColor="#CBD5E1" gravity="center" w="20dp" h="22dp" padding="0dp"/>
+                    </horizontal>
+                    <view id="camGap" w="64dp" h="28dp"/>
+                    <horizontal id="rightWing" w="149dp" h="28dp" padding="3dp" gravity="center_vertical">
+                        <button id="tBtnCurtain" text="🌑" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
+                        <button id="tBtnDrawer" text="📊" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
+                        <button id="tBtnProfiles" text="🎛" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
+                        <button id="tBtnSettings" text="⚙" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
+                        <button id="tBtnExit" text="✖" textSize="10sp" textColor="#FECACA" gravity="center" w="27dp" h="22dp" padding="0dp"/>
+                    </horizontal>
                 </horizontal>
-                <horizontal gravity="center_vertical">
-                    <text id="txtStats" text="💣0  ⚡0  🪲0  🎁0" textSize="9sp" textColor="#CBD5E1" layout_weight="1"/>
-                    <text id="txtAutoInfo" text="Режим" textSize="9sp" textColor="#5EEAD4"/>
-                </horizontal>
-                <frame id="progressBg" w="355dp" h="4dp" marginTop="3dp">
-                    <view id="progressFill" w="0dp" h="4dp"/>
-                </frame>
+                <vertical id="tDrawerCard" w="365dp" padding="5dp" marginTop="2dp">
+                    <horizontal gravity="center_vertical" marginBottom="2dp">
+                        <text id="tStatusDot" text="● ПАУЗА" textSize="9sp" textColor="#F59E0B" marginRight="6dp"/>
+                        <text id="tTxtProfile" text="📌 Профиль" textSize="9sp" textColor="#93C5FD" layout_weight="1" maxLines="1" ellipsize="end"/>
+                        <text id="tTxtSleepInfo" text="" textSize="9sp" textColor="#FBBF24" visibility="gone" marginRight="8dp"/>
+                        <text id="tTxtTimer" text="00:00:00" textSize="9sp" textColor="#E2E8F0"/>
+                    </horizontal>
+                    <horizontal gravity="center_vertical">
+                        <text id="tTxtStats" text="Сессия: 💣0" textSize="9sp" textColor="#CBD5E1" layout_weight="1"/>
+                        <text id="tTxtAutoInfo" text="Режим" textSize="9sp" textColor="#5EEAD4"/>
+                    </horizontal>
+                    <frame id="tProgressBg" w="355dp" h="4dp" marginTop="3dp">
+                        <view id="tProgressFill" w="0dp" h="4dp"/>
+                    </frame>
+                </vertical>
             </vertical>
-        </vertical>
+        </frame>
     );
 
     win.setTouchable(true);
-    win.setSize(hudWidthPx, -2);
-    let pos = Storage.getHudPos();
-    win.setPosition(pos.x, pos.y);
 
     ui.run(() => {
+        setRoundedBg(win.sideMainCard, "#E60F172A", 11, "#334155");
+        setRoundedBg(win.sBtnStyle, "#1E293B", 6, "#475569");
+        setRoundedBg(win.sBtnMin, "#1E293B", 6, "#475569");
+        setRoundedBg(win.sBtnProfiles, "#475569", 7);
+        setRoundedBg(win.sBtnSettings, "#334155", 7);
+        setRoundedBg(win.sBtnExit, "#7F1D1D", 7, "#991B1B");
+        setRoundedBg(win.sProgressBg, "#334155", 2);
+        setRoundedBg(win.sProgressFill, "#14B8A6", 2);
+
+        setRoundedBg(win.miniBox, "#E60F172A", 10, "#334155");
+        setRoundedBg(win.mBtnExpand, "#334155", 7);
+
         setRoundedBg(win.leftWing, "#E60F172A", 10, "#334155");
         setRoundedBg(win.rightWing, "#E60F172A", 10, "#334155");
-        setRoundedBg(win.drawerCard, "#E60F172A", 10, "#334155");
-        setRoundedBg(win.progressBg, "#334155", 2);
-        setRoundedBg(win.progressFill, "#14B8A6", 2);
-        setRoundedBg(win.btnProfiles, "#475569", 7);
-        setRoundedBg(win.btnSettings, "#334155", 7);
-        setRoundedBg(win.btnExit, "#7F1D1D", 7, "#991B1B");
+        setRoundedBg(win.tDrawerCard, "#E60F172A", 10, "#334155");
+        setRoundedBg(win.tBtnMin, "#1E293B", 6, "#475569");
+        setRoundedBg(win.tBtnProfiles, "#475569", 7);
+        setRoundedBg(win.tBtnSettings, "#334155", 7);
+        setRoundedBg(win.tBtnExit, "#7F1D1D", 7, "#991B1B");
+        setRoundedBg(win.tProgressBg, "#334155", 2);
+        setRoundedBg(win.tProgressFill, "#14B8A6", 2);
     });
 
-    (function() {
+    function getActivePosKind() {
+        return state.isHudMinimized ? "MINI" : state.hudStyle;
+    }
+
+    function clampPos(x, y, wPx) {
+        let maxX = Math.max(0, SCREEN_W - wPx);
+        let maxY = Math.max(0, SCREEN_H - Math.round(60 * DENSITY));
+        return {
+            x: Math.max(0, Math.min(maxX, Math.round(x))),
+            y: Math.max(0, Math.min(maxY, Math.round(y)))
+        };
+    }
+
+    function wakeHud() {
+        state.hudBrightUntilMs = Date.now() + 3000;
+        if (state.isHudCurrentlyDim) {
+            state.isHudCurrentlyDim = false;
+            ui.run(() => { try { win.rootBox.setAlpha(1.0); } catch (e) {} });
+        }
+    }
+
+    function attachDrag(handleView) {
         let sx = 0, sy = 0, wx = 0, wy = 0;
-        win.dragHandle.setOnTouchListener((v, ev) => {
+        handleView.setOnTouchListener((v, ev) => {
             let act = ev.getAction();
             if (act === ev.ACTION_DOWN) {
+                wakeHud();
                 sx = ev.getRawX(); sy = ev.getRawY();
                 wx = win.getX(); wy = win.getY();
             } else if (act === ev.ACTION_MOVE) {
-                win.setPosition(wx + (ev.getRawX() - sx), wy + (ev.getRawY() - sy));
+                let p = clampPos(wx + (ev.getRawX() - sx), wy + (ev.getRawY() - sy), activeWinWidthPx);
+                win.setPosition(p.x, p.y);
             } else if (act === ev.ACTION_UP) {
-                Storage.saveHudPos(win.getX(), win.getY());
+                let p = clampPos(win.getX(), win.getY(), activeWinWidthPx);
+                win.setPosition(p.x, p.y);
+                Storage.saveHudPos(getActivePosKind(), p.x, p.y);
             }
             return true;
         });
-    })();
+    }
+
+    attachDrag(win.sDragHandle);
+    attachDrag(win.mDragHandle);
+    attachDrag(win.tDragHandle);
 
     let lastFillColor = "";
-    let lastFillWidth = -1;
+    let lastSideFillW = -1;
+    let lastTopFillW = -1;
+
+    function applyLayoutState() {
+        let kind = getActivePosKind();
+        activeWinWidthPx = (kind === "MINI") ? WIDTH_MINI_PX : (kind === "TOP" ? WIDTH_TOP_PX : WIDTH_SIDE_PX);
+        let saved = Storage.getHudPos(kind);
+        let pos = clampPos(saved.x, saved.y, activeWinWidthPx);
+
+        ui.run(() => {
+            win.sideBox.setVisibility((kind === "SIDE") ? 0 : 8);
+            win.miniBox.setVisibility((kind === "MINI") ? 0 : 8);
+            win.topBox.setVisibility((kind === "TOP") ? 0 : 8);
+            win.setSize(activeWinWidthPx, -2);
+            win.setPosition(pos.x, pos.y);
+        });
+    }
+
+    function buildStatsLine() {
+        let s = state.stats, l = lifetimeStats;
+        let isEventPhase = (state.currentMode === "EVENT" && state.eventHybridPhase === "EVENT");
+        if (state.statsTab === 1) {
+            if (s.activeMs < 5000) return "Темп/ч: расчёт...";
+            let h = s.activeMs / 3600000;
+            let r = (n) => Math.round(n / h);
+            return isEventPhase
+                ? ("Темп/ч: 🎄" + r(s.eventOres) + "  🪲" + r(s.lootbugs) + "  🎁" + r(s.freebies))
+                : ("Темп/ч: 💣" + r(s.farmThrows) + " (⛏" + r(s.farmFinished) + ")  ⚡" + r(s.chargeCycles));
+        }
+        if (state.statsTab === 2) {
+            return isEventPhase
+                ? ("Всего: 🎄" + l.eventOres + "  🪲" + l.lootbugs + "  🎁" + l.freebies)
+                : ("Всего: 💣" + l.farmThrows + " (⛏" + l.farmFinished + ")  ⚡" + l.chargeCycles);
+        }
+        return isEventPhase
+            ? ("Сессия: 🎄" + s.eventOres + "  🪲" + s.lootbugs + "  🎁" + s.freebies)
+            : ("Сессия: 💣" + s.farmThrows + " (⛏" + s.farmFinished + ")  ⚡" + s.chargeCycles + "  🪲" + s.lootbugs);
+    }
+
+    applyLayoutState();
 
     return {
         win: win,
-        setPosition: function(x, y) {
-            win.setPosition(x, y);
+        wake: wakeHud,
+        applyLayout: applyLayoutState,
+        syncDim: function() {
+            let wantDim = !state.isPaused && config.hudDimEnabled && (Date.now() >= state.hudBrightUntilMs);
+            if (wantDim !== state.isHudCurrentlyDim) {
+                state.isHudCurrentlyDim = wantDim;
+                let alpha = wantDim ? Math.max(0.15, Math.min(1, config.hudDimOpacity / 100)) : 1.0;
+                ui.run(() => { try { win.rootBox.setAlpha(alpha); } catch (e) {} });
+            }
+        },
+        setHudStyle: function(style) {
+            state.hudStyle = style;
+            state.isHudMinimized = false;
+            Storage.saveHudStyle(style);
+            applyLayoutState();
+            this.updateTelemetry();
+        },
+        setMinimized: function(min) {
+            state.isHudMinimized = min;
+            applyLayoutState();
         },
         setDrawerOpen: function(open) {
             state.isDrawerOpen = open;
             ui.run(() => {
-                win.drawerCard.setVisibility(open ? 0 : 8);
-                setRoundedBg(win.btnDrawer, open ? "#0284C7" : "#334155", 7);
+                win.sDrawerCard.setVisibility(open ? 0 : 8);
+                win.tDrawerCard.setVisibility(open ? 0 : 8);
+                setRoundedBg(win.sBtnDrawer, open ? "#0284C7" : "#334155", 7);
+                setRoundedBg(win.tBtnDrawer, open ? "#0284C7" : "#334155", 7);
             });
         },
         updateCurtainBtn: function() {
             ui.run(() => {
-                if (config.oledCurtainEnabled) {
-                    win.btnCurtain.setText("🌑");
-                    setRoundedBg(win.btnCurtain, "#312E81", 7, "#6366F1");
-                } else {
-                    win.btnCurtain.setText("☀");
-                    setRoundedBg(win.btnCurtain, "#334155", 7);
-                }
+                let txt = config.oledCurtainEnabled ? "🌑" : "☀";
+                let bg = config.oledCurtainEnabled ? "#312E81" : "#334155";
+                let stroke = config.oledCurtainEnabled ? "#6366F1" : null;
+                win.sBtnCurtain.setText(txt);
+                win.tBtnCurtain.setText(txt);
+                setRoundedBg(win.sBtnCurtain, bg, 7, stroke);
+                setRoundedBg(win.tBtnCurtain, bg, 7, stroke);
             });
         },
         updateModeBtn: function() {
@@ -474,41 +851,57 @@ const Hud = (function() {
                     EVENT:  { text: "🎄 Ивент",  bg: "#BE185D" }
                 };
                 let m = map[state.currentMode] || map.AUTO;
-                win.btnMode.setText(m.text);
-                setRoundedBg(win.btnMode, m.bg, 7);
+                win.sBtnMode.setText(m.text);
+                win.tBtnMode.setText(m.text);
+                setRoundedBg(win.sBtnMode, m.bg, 7);
+                setRoundedBg(win.tBtnMode, m.bg, 7);
             });
             this.updateTelemetry();
         },
         setPausedUI: function(paused) {
             ui.run(() => {
-                if (paused) {
-                    win.txtStatusDot.setText("● ПАУЗА");
-                    win.txtStatusDot.setTextColor(colors.parseColor("#F59E0B"));
-                    win.btnToggle.setText("▶");
-                    setRoundedBg(win.btnToggle, "#D97706", 7);
-                } else {
-                    win.txtStatusDot.setText("● РАБОТА");
-                    win.txtStatusDot.setTextColor(colors.parseColor("#10B981"));
-                    win.btnToggle.setText("⏸");
-                    setRoundedBg(win.btnToggle, "#059669", 7);
-                }
+                let dotTxt = paused ? "● ПАУЗА" : "● РАБОТА";
+                let dotClr = colors.parseColor(paused ? "#F59E0B" : "#10B981");
+                let btnTxt = paused ? "▶" : "⏸";
+                let btnBg  = paused ? "#D97706" : "#059669";
+
+                win.sStatusDot.setText(dotTxt);
+                win.sStatusDot.setTextColor(dotClr);
+                win.tStatusDot.setText(dotTxt);
+                win.tStatusDot.setTextColor(dotClr);
+
+                win.sBtnToggle.setText(btnTxt);
+                win.mBtnToggle.setText(btnTxt);
+                win.tBtnToggle.setText(btnTxt);
+                setRoundedBg(win.sBtnToggle, btnBg, 7);
+                setRoundedBg(win.mBtnToggle, btnBg, 7);
+                setRoundedBg(win.tBtnToggle, btnBg, 7);
             });
         },
         updateTelemetry: function() {
             ui.run(() => {
-                let s = state.stats;
-                win.txtProfile.setText("📌 " + Storage.getActiveProfile().name);
-                win.txtTimer.setText(formatDuration(s.activeMs / 1000));
-                win.txtStats.setText(state.currentMode === "EVENT"
-                    ? ("🎄" + s.eventOres + "  ❄" + s.eventFlakes + "  🪲" + s.lootbugs + "  🎁" + s.freebies)
-                    : ("💣" + s.farmThrows + " (⛏" + s.farmFinished + ")  ⚡" + s.chargeCycles + "  🪲" + s.lootbugs + "  🎁" + s.freebies));
+                let profName = "📌 " + Storage.getActiveProfile().name;
+                let timerTxt = formatDuration(state.stats.activeMs / 1000);
+                let statsTxt = buildStatsLine();
+
+                win.sTxtProfile.setText(profName);
+                win.tTxtProfile.setText(profName);
+                win.sTxtTimer.setText(timerTxt);
+                win.tTxtTimer.setText(timerTxt);
+                win.sTxtStats.setText(statsTxt);
+                win.tTxtStats.setText(statsTxt);
 
                 if (config.sleepTimerMinutes > 0) {
                     let rem = Math.max(0, (config.sleepTimerMinutes * 60000 - state.sleepElapsedMs) / 1000);
-                    win.txtSleepInfo.setText("🌙 " + formatDuration(rem));
-                    win.txtSleepInfo.setVisibility(0);
+                    let icon = (config.sleepAction === "EXIT") ? "🌙✖ " : (config.sleepAction === "PROFILE" ? "🌙➡ " : "🌙 ");
+                    let sleepStr = icon + formatDuration(rem);
+                    win.sTxtSleepInfo.setText(sleepStr);
+                    win.tTxtSleepInfo.setText(sleepStr);
+                    win.sTxtSleepInfo.setVisibility(0);
+                    win.tTxtSleepInfo.setVisibility(0);
                 } else {
-                    win.txtSleepInfo.setVisibility(8);
+                    win.sTxtSleepInfo.setVisibility(8);
+                    win.tTxtSleepInfo.setVisibility(8);
                 }
 
                 let pct = 0, fillColor = "#3B82F6", infoText = "";
@@ -542,19 +935,32 @@ const Hud = (function() {
                     infoText = (state.currentMode === "FARM") ? "Фарм (Slow)" : "Зарядка (All)";
                 }
 
-                win.txtAutoInfo.setText(infoText);
+                if (state.debugDryRun) infoText = "🚫 ТЕСТ | " + infoText;
+                win.sTxtAutoInfo.setText(infoText);
+                win.tTxtAutoInfo.setText(infoText);
 
                 if (lastFillColor !== fillColor) {
-                    setRoundedBg(win.progressFill, fillColor, 2);
+                    setRoundedBg(win.sProgressFill, fillColor, 2);
+                    setRoundedBg(win.tProgressFill, fillColor, 2);
                     lastFillColor = fillColor;
                 }
-                let maxW = win.progressBg.getWidth() || Math.round(355 * DENSITY);
-                let targetW = Math.round(maxW * pct);
-                if (lastFillWidth !== targetW) {
-                    let lp = win.progressFill.getLayoutParams();
-                    lp.width = targetW;
-                    win.progressFill.setLayoutParams(lp);
-                    lastFillWidth = targetW;
+
+                let sMaxW = win.sProgressBg.getWidth() || Math.round(162 * DENSITY);
+                let sTargetW = Math.round(sMaxW * pct);
+                if (lastSideFillW !== sTargetW) {
+                    let lpS = win.sProgressFill.getLayoutParams();
+                    lpS.width = sTargetW;
+                    win.sProgressFill.setLayoutParams(lpS);
+                    lastSideFillW = sTargetW;
+                }
+
+                let tMaxW = win.tProgressBg.getWidth() || Math.round(355 * DENSITY);
+                let tTargetW = Math.round(tMaxW * pct);
+                if (lastTopFillW !== tTargetW) {
+                    let lpT = win.tProgressFill.getLayoutParams();
+                    lpT.width = tTargetW;
+                    win.tProgressFill.setLayoutParams(lpT);
+                    lastTopFillW = tTargetW;
                 }
             });
         },
@@ -734,33 +1140,48 @@ const Vision = (function() {
         return false;
     }
 
-    function isFlakePixel(c) {
-        let r = colors.red(c), g = colors.green(c), b = colors.blue(c);
-        return (r > 242 && g > 242 && b > 242) ||
-               (r > 235 && g > 195 && b < 90) ||
-               (r < 120 && g > 220 && b > 240);
-    }
-
-    function findSnowflakes(img) {
-        let hits = [];
-        for (let y = 820; y <= 2280; y += 16) {
-            for (let x = 420; x <= 1020; x += 16) {
-                if (isFlakePixel(images.pixel(img, x, y)) &&
-                    isFlakePixel(images.pixel(img, x + 8, y)) &&
-                    isFlakePixel(images.pixel(img, x, y + 8))) {
-                    let close = false;
-                    for (let k = 0; k < hits.length; k++) {
-                        let dx = x - hits[k].x, dy = y - hits[k].y;
-                        if (dx * dx + dy * dy <= 8100) { close = true; break; }
-                    }
-                    if (!close) {
-                        hits.push({ x: x, y: y });
-                        if (hits.length >= 5) return hits;
-                    }
-                }
+    function scanEventOres(img) {
+        let ores = [];
+        if (!img) return ores;
+        const cols = [360, 1080];
+        for (let ci = 0; ci < cols.length; ci++) {
+            for (let r = 0; r < 11; r++) {
+                let cy = 862 + r * 138;
+                if (hasEventOreAt(img, cols[ci], cy)) ores.push({ x: cols[ci], y: cy });
             }
         }
-        return hits;
+        return ores;
+    }
+
+    function updateDebugFromImage(img) {
+        if (!state.debugOverlayEnabled) return;
+        if (!img) {
+            DebugOverlay.setStatus("Нет кадра экрана");
+            return;
+        }
+        if (state.currentMode === "EVENT") {
+            let ev = isEventOpen(img);
+            let fg = ev && isEventFightOpen(img);
+            let ss = fg && isEventSeasonalExpanded(img);
+            let ores = fg ? scanEventOres(img) : [];
+            DebugOverlay.setDetectedOres(ores);
+            DebugOverlay.setStatus("Ивент:" + (ev ? "ДА" : "НЕТ") +
+                " | Fight:" + (fg ? "ДА" : "НЕТ") +
+                " | Seas:" + (ss ? "ОТКР" : "СВРН") +
+                " | Руд:" + ores.length);
+        } else {
+            let bt = isBombTabOpen(img);
+            let fm = detectFireMode(img);
+            let fb = hasFreebieBadge(img);
+            let lb = isLootbugOpen(img);
+            let sh = isShopOpen(img);
+            DebugOverlay.setDetectedOres([]);
+            DebugOverlay.setStatus("Бомбы:" + (bt ? "ДА" : "НЕТ") +
+                " | Огонь:" + fm +
+                " | Freebie:" + (fb ? "ДА" : "НЕТ") +
+                " | Жук:" + (lb ? "ДА" : "НЕТ") +
+                " | Маг:" + (sh ? "ДА" : "НЕТ"));
+        }
     }
 
     return {
@@ -776,7 +1197,8 @@ const Vision = (function() {
         hasFreebieBadge: hasFreebieBadge,
         findClaimButton: findClaimButton,
         hasEventOreAt: hasEventOreAt,
-        findSnowflakes: findSnowflakes
+        scanEventOres: scanEventOres,
+        updateDebugFromImage: updateDebugFromImage
     };
 })();
 
@@ -785,166 +1207,206 @@ const Vision = (function() {
 // ============================================================================
 
 const Runners = (function() {
-    function safeClick(pt, ignorePause) {
+    function safeClick(pt, ignorePause, label) {
         if (!ignorePause && state.isPaused) return false;
         if (!Engine.isGameForeground(!ignorePause)) return false;
-        click(pt.x + random(-4, 4), pt.y + random(-4, 4));
+        let rx = pt.x + random(-4, 4), ry = pt.y + random(-4, 4);
+        if (state.debugDryRun) {
+            DebugOverlay.recordClick(rx, ry, label || "", true);
+            return true;
+        }
+        DebugOverlay.recordClick(rx, ry, label || "", false);
+        click(rx, ry);
         return true;
     }
 
-    function ensureFireMode(targetMode, ignorePause) {
-        if (!ignorePause && state.isPaused) return false;
+    function rawClick(x, y, label) {
+        if (state.debugDryRun) {
+            DebugOverlay.recordClick(x, y, label || "", true);
+            return true;
+        }
+        DebugOverlay.recordClick(x, y, label || "", false);
+        click(x, y);
+        return true;
+    }
+
+    function rawPress(x, y, ms, label) {
+        if (state.debugDryRun) {
+            DebugOverlay.recordClick(x, y, label || "", true);
+            return true;
+        }
+        DebugOverlay.recordClick(x, y, label || "", false);
+        press(x, y, ms);
+        return true;
+    }
+
+    function rawSwipe(x1, y1, x2, y2, ms, label) {
+        if (state.debugDryRun) {
+            DebugOverlay.recordClick(x1, y1, label || "Свайп", true);
+            return true;
+        }
+        DebugOverlay.recordClick(x1, y1, label || "Свайп", false);
+        swipe(x1, y1, x2, y2, ms);
+        return true;
+    }
+
+    function handleLootbugInside(rawCapture, curImg) {
+        if (!Vision.isLootbugOpen(curImg)) return curImg;
+        if (state.debugDryRun) return curImg;
+
+        if (config.lootbugBuyChecked && Vision.isBuyCheckedActive(curImg)) {
+            safeClick(COORDS.lootbugBuyChecked, false, "BuyChecked");
+            sleep(350);
+            curImg = rawCapture();
+        }
+        if (Vision.isLootbugOpen(curImg)) {
+            safeClick(COORDS.lootbugCloseBotX, false, "Закр.Жука");
+            sleep(280);
+            curImg = rawCapture();
+        }
+        state.stats.lootbugs++;
+        lifetimeStats.lootbugs++;
+        toast("🪲 Жук обработан!");
+        return curImg;
+    }
+
+    function handleFreebiesInside(rawCapture, curImg) {
+        if (!Vision.hasFreebieBadge(curImg) || state.debugDryRun) return curImg;
+
+        if (!Vision.isShopOpen(curImg)) {
+            toast("🎁 Найден Freebie! Открываю магазин...");
+            if (!safeClick(COORDS.shopButton, false, "Магазин")) return curImg;
+            sleep(500);
+            curImg = rawCapture();
+        }
+
+        let claimPos = Vision.findClaimButton(curImg);
+        for (let i = 0; i < 4 && !claimPos && !state.isPaused; i++) {
+            if (!Engine.isGameForeground(true)) return curImg;
+            rawSwipe(720, 2000, 720, 850, 320, "Скролл вниз");
+            sleep(380);
+            claimPos = Vision.findClaimButton(rawCapture());
+        }
+        for (let i = 0; i < 6 && !claimPos && !state.isPaused; i++) {
+            if (!Engine.isGameForeground(true)) return curImg;
+            rawSwipe(720, 900, 720, 2100, 320, "Скролл вверх");
+            sleep(380);
+            claimPos = Vision.findClaimButton(rawCapture());
+        }
+
+        if (claimPos && !state.isPaused) {
+            safeClick(claimPos, false, "Claim!");
+            sleep(480);
+            state.stats.freebies++;
+            lifetimeStats.freebies++;
+            state.lastFireSyncCheck = 0;
+            toast("🎁 Freebie Pack забран!");
+        }
+
+        curImg = rawCapture();
+        if (Vision.isShopOpen(curImg)) {
+            safeClick(COORDS.shopCloseX, false, "Закр.Маг");
+            sleep(400);
+            curImg = rawCapture();
+            if (Vision.isShopOpen(curImg)) {
+                safeClick(COORDS.shopCloseX, false, "Закр.Маг2");
+                sleep(320);
+                curImg = rawCapture();
+            }
+        }
+        return curImg;
+    }
+
+    function runUnifiedCheck(wantedFireMode, doLootbug, doFreebie, ignorePause) {
+        if (!ignorePause && state.isPaused) return true;
+        if (!Engine.isGameForeground(!ignorePause)) return false;
+
+        if (doLootbug) {
+            state.lastLootbugCheck = Date.now();
+            if (!state.debugDryRun) {
+                rawClick(COORDS.lootbugSpot.x + random(-8, 8), COORDS.lootbugSpot.y + random(-8, 8), "Поиск жука");
+                sleep(300);
+            } else {
+                rawClick(COORDS.lootbugSpot.x, COORDS.lootbugSpot.y, "Поиск жука");
+            }
+        }
+
         return Screen.withCurtainHidden(function(rawCapture) {
             let img = rawCapture();
+            Vision.updateDebugFromImage(img);
             if (!img) {
                 state.lastFireSyncCheck = Date.now() - 4000;
                 return false;
             }
-            if (!Vision.isBombTabOpen(img)) {
-                if (!safeClick(COORDS.tabBombs, ignorePause)) return false;
-                sleep(250);
-                img = rawCapture();
-            }
-            for (let i = 0; i < 4; i++) {
-                if (Vision.detectFireMode(img) === targetMode) {
-                    state.lastFireSyncCheck = Date.now();
-                    return true;
-                }
-                if (!safeClick(COORDS.fireModeToggle, ignorePause)) return false;
-                sleep(180);
-                img = rawCapture();
-                if (!img) break;
-            }
-            state.lastFireSyncCheck = Date.now() - 4000;
-            return false;
-        });
-    }
 
-    function handleLootbugPopup(existingImg) {
-        let img = existingImg || Screen.captureClean();
-        if (!Vision.isLootbugOpen(img)) return false;
-
-        return Screen.withCurtainHidden(function(rawCapture) {
-            let cur = rawCapture();
-            if (!Vision.isLootbugOpen(cur)) return false;
-
-            if (config.lootbugBuyChecked && Vision.isBuyCheckedActive(cur)) {
-                safeClick(COORDS.lootbugBuyChecked);
-                sleep(350);
-                cur = rawCapture();
-            }
-            if (Vision.isLootbugOpen(cur)) {
-                safeClick(COORDS.lootbugCloseBotX);
-                sleep(280);
-            }
-            state.stats.lootbugs++;
-            lifetimeStats.lootbugs++;
-            Hud.updateTelemetry();
-            toast("🪲 Жук обработан!");
-            return true;
-        });
-    }
-
-    function checkWatchdog(existingImg) {
-        if (!config.watchdogEnabled || state.isPaused) return true;
-        let img = existingImg || Screen.captureClean();
-        if (!img || Vision.isBombTabOpen(img)) {
-            state.watchdogMissCount = 0;
-            return true;
-        }
-
-        return Screen.withCurtainHidden(function(rawCapture) {
-            let cur = rawCapture();
-            if (!cur || Vision.isBombTabOpen(cur)) { state.watchdogMissCount = 0; return true; }
-
-            if (Vision.isLootbugOpen(cur)) { handleLootbugPopup(cur); state.watchdogMissCount = 0; return true; }
-            if (Vision.isEventOpen(cur))   { safeClick(COORDS.eventCloseX); sleep(400); state.watchdogMissCount = 0; return true; }
-            if (Vision.isShopOpen(cur))    { safeClick(COORDS.shopCloseX);  sleep(420); state.watchdogMissCount = 0; return true; }
-
-            let xBtn = Vision.findAnyCloseX(cur);
-            if (xBtn) {
-                toast("🛡 Watchdog: закрываю окно");
-                safeClick(xBtn);
-                sleep(420);
-            } else {
-                safeClick(COORDS.tabBombs);
-                sleep(350);
-            }
-
-            if (Vision.isBombTabOpen(rawCapture())) {
+            if (Vision.isLootbugOpen(img)) {
+                img = handleLootbugInside(rawCapture, img);
                 state.watchdogMissCount = 0;
-                return true;
-            }
-            if (++state.watchdogMissCount >= config.watchdogMaxRetries) {
-                Engine.setPaused(true);
-                try { device.vibrate(350); } catch (e) {}
-                toast("🛡 Watchdog: экран бомб не найден — автопауза!");
-            }
-            return false;
-        });
-    }
-
-    function checkLootbug() {
-        if (!config.autoLootbugEnabled || state.isPaused) return;
-        if (Date.now() - state.lastLootbugCheck < config.lootbugCheckIntervalSec * 1000) return;
-
-        state.lastLootbugCheck = Date.now();
-        if (!Engine.isGameForeground(true)) return;
-        click(COORDS.lootbugSpot.x + random(-8, 8), COORDS.lootbugSpot.y + random(-8, 8));
-        sleep(320);
-        handleLootbugPopup();
-    }
-
-    function checkFreebies(existingImg) {
-        if (!config.autoFreebiesEnabled || state.isPaused) return;
-        if (Date.now() - state.lastFreebieCheck < config.freebieCheckIntervalSec * 1000) return;
-
-        state.lastFreebieCheck = Date.now();
-        let img = existingImg || Screen.captureClean();
-        if (!Vision.hasFreebieBadge(img)) return;
-
-        Screen.withCurtainHidden(function(rawCapture) {
-            let cur = rawCapture();
-            if (!Vision.isShopOpen(cur)) {
-                toast("🎁 Найден Freebie! Открываю магазин...");
-                if (!safeClick(COORDS.shopButton)) return;
-                sleep(500);
-                cur = rawCapture();
             }
 
-            let claimPos = Vision.findClaimButton(cur);
-            for (let i = 0; i < 4 && !claimPos && !state.isPaused; i++) {
-                if (!Engine.isGameForeground(true)) return;
-                swipe(720, 2000, 720, 850, 320);
-                sleep(380);
-                claimPos = Vision.findClaimButton(rawCapture());
-            }
-            for (let i = 0; i < 6 && !claimPos && !state.isPaused; i++) {
-                if (!Engine.isGameForeground(true)) return;
-                swipe(720, 900, 720, 2100, 320);
-                sleep(380);
-                claimPos = Vision.findClaimButton(rawCapture());
-            }
-
-            if (claimPos && !state.isPaused) {
-                safeClick(claimPos);
-                sleep(480);
-                state.stats.freebies++;
-                lifetimeStats.freebies++;
-                state.lastFireSyncCheck = 0;
-                Hud.updateTelemetry();
-                toast("🎁 Freebie Pack забран!");
-            }
-
-            if (Vision.isShopOpen(rawCapture())) {
-                safeClick(COORDS.shopCloseX);
-                sleep(400);
-                if (Vision.isShopOpen(rawCapture())) {
-                    safeClick(COORDS.shopCloseX);
-                    sleep(320);
+            if (config.watchdogEnabled && !state.debugDryRun) {
+                if (!Vision.isBombTabOpen(img)) {
+                    if (Vision.isEventOpen(img))      { safeClick(COORDS.eventCloseX, ignorePause, "Закр.Ивент"); sleep(400); }
+                    else if (Vision.isShopOpen(img))  { safeClick(COORDS.shopCloseX, ignorePause, "Закр.Маг");    sleep(420); }
+                    else {
+                        let xBtn = Vision.findAnyCloseX(img);
+                        if (xBtn) {
+                            toast("🛡 Watchdog: закрываю окно");
+                            safeClick(xBtn, ignorePause, "Закр.Х");
+                            sleep(420);
+                        } else {
+                            safeClick(COORDS.tabBombs, ignorePause, "TabBombs");
+                            sleep(350);
+                        }
+                    }
+                    img = rawCapture();
+                    if (!Vision.isBombTabOpen(img)) {
+                        if (++state.watchdogMissCount >= config.watchdogMaxRetries) {
+                            Engine.setPaused(true);
+                            try { device.vibrate(350); } catch (e) {}
+                            toast("🛡 Watchdog: экран бомб не найден — автопауза!");
+                        }
+                        Vision.updateDebugFromImage(img);
+                        return false;
+                    }
                 }
+                state.watchdogMissCount = 0;
             }
+
+            if (wantedFireMode && !state.debugDryRun) {
+                if (!Vision.isBombTabOpen(img)) {
+                    safeClick(COORDS.tabBombs, ignorePause, "TabBombs");
+                    sleep(250);
+                    img = rawCapture();
+                }
+                let okFire = false;
+                for (let i = 0; i < 4; i++) {
+                    if (Vision.detectFireMode(img) === wantedFireMode) {
+                        okFire = true;
+                        break;
+                    }
+                    if (!safeClick(COORDS.fireModeToggle, ignorePause, "FireToggle")) break;
+                    sleep(180);
+                    img = rawCapture();
+                    if (!img) break;
+                }
+                state.lastFireSyncCheck = okFire ? Date.now() : (Date.now() - 4000);
+            } else {
+                state.lastFireSyncCheck = Date.now();
+            }
+
+            if (doFreebie) {
+                state.lastFreebieCheck = Date.now();
+                img = handleFreebiesInside(rawCapture, img);
+            }
+
+            Vision.updateDebugFromImage(img);
+            return true;
         });
+    }
+
+    function ensureFireMode(targetMode, ignorePause) {
+        return runUnifiedCheck(targetMode, false, false, ignorePause);
     }
 
     function isChargeActive() {
@@ -953,25 +1415,24 @@ const Runners = (function() {
                (state.currentMode === "EVENT" && state.eventHybridPhase === "CHARGE");
     }
 
-    function fireBomb(coord, times) {
+    function fireBomb(coord, times, label) {
         if (state.isPaused || !isChargeActive()) return false;
-        if (!safeClick(coord)) return false;
+        if (!safeClick(coord, false, label)) return false;
         sleep(config.clickDelay + random(0, 20));
         for (let i = 0; i < times; i++) {
             if (state.isPaused || !isChargeActive()) return false;
-            if (!safeClick(COORDS.actionButton)) return false;
+            if (!safeClick(COORDS.actionButton, false, "Выстрел")) return false;
             sleep(config.clickDelay + random(0, 20));
         }
         return true;
     }
 
-    // Простое и стабильное добивание киркой фиксированным числом ударов (без порталов и миганий шторки)
     function finishOresFixed() {
         if (!config.farmFinishOresEnabled || state.isPaused) return;
         let taps = Math.max(1, config.farmFinishFixedTaps);
         for (let k = 0; k < taps && !state.isPaused; k++) {
             if (!Engine.isGameForeground(true)) return;
-            click(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25));
+            rawClick(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25), "Кирка");
             sleep(config.farmFinishTapDelayMs + random(0, 12));
         }
         state.stats.farmFinished++;
@@ -984,29 +1445,32 @@ const Runners = (function() {
         }
         state.justResumedAt = 0;
 
-        if (Date.now() - state.lastFireSyncCheck > 8000) {
-            let img = Screen.captureClean();
-            let wasBombOpen = Vision.isBombTabOpen(img);
-            if (!checkWatchdog(img)) return;
+        let now = Date.now();
+        let needSync = (now - state.lastFireSyncCheck >= 8000);
+        let needLootbug = config.autoLootbugEnabled && (now - state.lastLootbugCheck >= config.lootbugCheckIntervalSec * 1000);
+        let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000);
 
-            let freshImg = wasBombOpen ? img : Screen.captureClean();
-            if (Vision.detectFireMode(freshImg) === "SLOW") {
-                state.lastFireSyncCheck = Date.now();
-            } else {
-                ensureFireMode("SLOW", false);
-            }
-            checkFreebies(freshImg);
+        if (needSync || needLootbug || needFreebie) {
+            if (!runUnifiedCheck("SLOW", needLootbug, needFreebie, false)) return;
         }
         if (state.isPaused) return;
 
+        if (state.debugDryRun) {
+            rawClick(COORDS.transmuterBomb.x, COORDS.transmuterBomb.y, "Transmuter");
+            sleep(140);
+            rawClick(COORDS.bombOfPlenty.x, COORDS.bombOfPlenty.y, "Plenty");
+            sleep(400);
+            return;
+        }
+
         let d = Math.max(15, config.farmSwitchDelayMs);
-        if (!safeClick(COORDS.transmuterBomb)) return;
+        if (!safeClick(COORDS.transmuterBomb, false, "Transmuter")) return;
         sleep(d + random(0, 8));
-        if (state.isPaused || !safeClick(COORDS.actionButton)) return;
+        if (state.isPaused || !safeClick(COORDS.actionButton, false, "FIRE")) return;
         sleep(d + random(0, 8));
-        if (state.isPaused || !safeClick(COORDS.bombOfPlenty)) return;
+        if (state.isPaused || !safeClick(COORDS.bombOfPlenty, false, "Plenty")) return;
         sleep(d + random(0, 8));
-        if (state.isPaused || !safeClick(COORDS.actionButton)) return;
+        if (state.isPaused || !safeClick(COORDS.actionButton, false, "FIRE")) return;
 
         state.stats.farmThrows++;
         lifetimeStats.farmThrows++;
@@ -1023,186 +1487,246 @@ const Runners = (function() {
     }
 
     function runChargeCycle() {
-        if (!checkWatchdog()) return;
-        ensureFireMode("ALL", false);
+        if (!runUnifiedCheck("ALL", false, false, false)) return;
         if (state.isPaused || !isChargeActive()) return;
 
-        fireBomb(COORDS.gemBomb, config.shotsPerBomb);
-        fireBomb(COORDS.infinityBomb, config.shotsPerBomb);
+        if (config.chargeStartGem)      fireBomb(COORDS.gemBomb, config.shotsPerBomb, "Gem");
+        if (config.chargeStartInfinity) fireBomb(COORDS.infinityBomb, config.shotsPerBomb, "Infinity");
 
         for (let r = 0; r < config.comboRepeats && !state.isPaused && isChargeActive(); r++) {
-            fireBomb(COORDS.cherryBomb, config.shotsPerBomb);
+            fireBomb(COORDS.cherryBomb, config.shotsPerBomb, "Cherry");
             if (config.cherryTarget === "GEM") {
-                fireBomb(COORDS.gemBomb, config.shotsPerBomb);
-                fireBomb(COORDS.batteryBomb, config.shotsPerBomb);
-                fireBomb(COORDS.d20Bomb, config.shotsPerBomb);
+                fireBomb(COORDS.gemBomb, config.shotsPerBomb, "Gem");
+                fireBomb(COORDS.batteryBomb, config.shotsPerBomb, "Battery");
+                if (config.chargeUseD20) fireBomb(COORDS.d20Bomb, config.shotsPerBomb, "D20");
             } else if (config.cherryTarget === "D20") {
-                fireBomb(COORDS.d20Bomb, config.shotsPerBomb);
-                fireBomb(COORDS.batteryBomb, config.shotsPerBomb);
+                fireBomb(COORDS.d20Bomb, config.shotsPerBomb, "D20");
+                fireBomb(COORDS.batteryBomb, config.shotsPerBomb, "Battery");
             } else {
-                fireBomb(COORDS.batteryBomb, config.shotsPerBomb);
-                fireBomb(COORDS.d20Bomb, config.shotsPerBomb);
+                fireBomb(COORDS.batteryBomb, config.shotsPerBomb, "Battery");
+                if (config.chargeUseD20) fireBomb(COORDS.d20Bomb, config.shotsPerBomb, "D20");
             }
         }
         if (state.isPaused || !isChargeActive()) return;
 
-        fireBomb(COORDS.gemBomb, config.shotsPerBomb);
-        fireBomb(COORDS.infinityBomb, config.shotsPerBomb);
+        if (config.chargeEndGem)      fireBomb(COORDS.gemBomb, config.shotsPerBomb, "Gem");
+        if (config.chargeEndInfinity) fireBomb(COORDS.infinityBomb, config.shotsPerBomb, "Infinity");
         if (state.isPaused || !isChargeActive()) return;
 
-        if (safeClick(COORDS.tabItems)) {
-            sleep(250);
-            if (!state.isPaused && isChargeActive() && safeClick(COORDS.chargeMagnet)) {
-                sleep(150);
-                for (let i = 0; i < config.magnetClicks && !state.isPaused && isChargeActive(); i++) {
-                    safeClick(COORDS.actionButton);
-                    sleep(130);
+        if (config.magnetClicks > 0 && safeClick(COORDS.tabItems, false, "TabItems")) {
+            state.insideItemsTab = true;
+            try {
+                sleep(250);
+                if (!state.isPaused && isChargeActive() && safeClick(COORDS.chargeMagnet, false, "Magnet")) {
+                    sleep(150);
+                    for (let i = 0; i < config.magnetClicks && !state.isPaused && isChargeActive(); i++) {
+                        safeClick(COORDS.actionButton, false, "Магнит!");
+                        sleep(130);
+                    }
                 }
+            } finally {
+                if (Engine.isGameForeground(false) && !state.debugDryRun) {
+                    safeClick(COORDS.tabBombs, true, "TabBombs");
+                    sleep(250);
+                }
+                state.insideItemsTab = false;
             }
-            safeClick(COORDS.tabBombs);
-            sleep(250);
         }
 
-        if (!state.isPaused) {
+        if (!state.isPaused && !state.debugDryRun) {
             state.stats.chargeCycles++;
             lifetimeStats.chargeCycles++;
         }
+
+        let now = Date.now();
+        let needLootbug = config.autoLootbugEnabled && (now - state.lastLootbugCheck >= config.lootbugCheckIntervalSec * 1000);
+        let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000);
+        if (!state.isPaused && (needLootbug || needFreebie)) {
+            runUnifiedCheck(null, needLootbug, needFreebie, false);
+        }
+
         sleep(200 + random(0, 50));
     }
 
-    function ensureInsideEvent() {
-        let img = Screen.captureClean();
-        if (!img) return false;
-
+    function ensureInsideEventFromImg(rawCapture, img) {
+        if (!img) return null;
         if (!Vision.isEventOpen(img)) {
-            if (Vision.isLootbugOpen(img)) handleLootbugPopup(img);
-            else if (Vision.isShopOpen(img)) { safeClick(COORDS.shopCloseX); sleep(450); }
+            if (state.debugDryRun) return img;
+            if (Vision.isLootbugOpen(img)) img = handleLootbugInside(rawCapture, img);
+            else if (Vision.isShopOpen(img)) { safeClick(COORDS.shopCloseX, false, "Закр.Маг"); sleep(450); img = rawCapture(); }
 
-            img = Screen.captureClean();
             if (!Vision.isEventOpen(img)) {
-                if (!safeClick(COORDS.eventButton)) return false;
+                if (!safeClick(COORDS.eventButton, false, "Ивент")) return null;
                 sleep(900);
-                img = Screen.captureClean();
+                img = rawCapture();
                 if (!Vision.isEventOpen(img)) {
                     sleep(400);
-                    img = Screen.captureClean();
+                    img = rawCapture();
                 }
             }
         }
 
         if (!Vision.isEventOpen(img)) {
             state.lastEventVerifiedMs = 0;
-            if (config.watchdogEnabled && ++state.watchdogMissCount >= config.watchdogMaxRetries) {
+            if (config.watchdogEnabled && !state.debugDryRun && ++state.watchdogMissCount >= config.watchdogMaxRetries) {
                 Engine.setPaused(true);
                 try { device.vibrate(350); } catch (e) {}
                 toast("🛡 Watchdog: не удалось открыть Ивент — пауза!");
             }
-            return false;
+            return null;
         }
 
         state.watchdogMissCount = 0;
-        if (!Vision.isEventFightOpen(img)) {
-            safeClick(COORDS.eventTabFight);
+        if (!Vision.isEventFightOpen(img) && !state.debugDryRun) {
+            safeClick(COORDS.eventTabFight, false, "Fight");
             sleep(450);
+            img = rawCapture();
         }
         state.lastEventVerifiedMs = Date.now();
-        return true;
+        return img;
     }
 
     function runEventStep() {
-        if (config.oledCurtainEnabled && config.eventOreSwipeMode && config.eventCollectOres) {
-            if (Date.now() - state.lastEventVerifiedMs > 15000) {
-                if (!ensureInsideEvent()) return;
+        let now = Date.now();
+
+        if (config.oledCurtainEnabled && config.eventOreSwipeMode && config.eventCollectOres && !state.debugDryRun) {
+            let needPeriodic = (now - state.lastEventVerifiedMs > 15000) ||
+                               (config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000));
+            if (needPeriodic) {
+                let ok = Screen.withCurtainHidden(function(rawCapture) {
+                    let img = ensureInsideEventFromImg(rawCapture, rawCapture());
+                    if (!img) return false;
+                    if (config.eventAutoCollapseSeasonal && (Date.now() - state.lastSeasonalToggleMs > 2500) &&
+                        Vision.isEventSeasonalExpanded(img)) {
+                        state.lastSeasonalToggleMs = Date.now();
+                        safeClick(COORDS.eventSeasonalToggle, false, "Seasonal");
+                        sleep(350);
+                        img = rawCapture();
+                    }
+                    if (config.autoFreebiesEnabled && (Date.now() - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000)) {
+                        state.lastFreebieCheck = Date.now();
+                        img = handleFreebiesInside(rawCapture, img);
+                        if (!Vision.isEventOpen(img)) ensureInsideEventFromImg(rawCapture, img);
+                    }
+                    Vision.updateDebugFromImage(img);
+                    return true;
+                });
+                if (!ok) return;
             }
             if (state.isPaused || !Engine.isGameForeground(true)) return;
-            swipe(360, 850, 360, 2255, 500);
+            rawSwipe(360, 850, 360, 2255, 500, "Колонка 1");
             sleep(60);
             if (!state.isPaused && Engine.isGameForeground(true)) {
-                swipe(1080, 2255, 1080, 850, 500);
+                rawSwipe(1080, 2255, 1080, 850, 500, "Колонка 2");
             }
             state.stats.eventOres += 2;
             lifetimeStats.eventOres += 2;
-            Hud.updateTelemetry();
             sleep(config.eventLoopDelayMs);
             return;
         }
 
-        let img = Screen.captureClean();
-        if (!Vision.isEventOpen(img) || !Vision.isEventFightOpen(img)) {
-            if (!ensureInsideEvent()) return;
-            img = Screen.captureClean();
-            if (!Vision.isEventOpen(img) || !Vision.isEventFightOpen(img)) return;
-        }
+        let oresToTap = [];
+        let ready = Screen.withCurtainHidden(function(rawCapture) {
+            let img = ensureInsideEventFromImg(rawCapture, rawCapture());
+            Vision.updateDebugFromImage(img);
+            if (!img || !Vision.isEventOpen(img) || !Vision.isEventFightOpen(img)) return false;
 
-        if (config.eventAutoCollapseSeasonal &&
-            (Date.now() - state.lastSeasonalToggleMs > 2500) &&
-            Vision.isEventSeasonalExpanded(img)) {
-            state.lastSeasonalToggleMs = Date.now();
-            safeClick(COORDS.eventSeasonalToggle);
-            sleep(350);
-            return;
-        }
+            if (config.eventAutoCollapseSeasonal && !state.debugDryRun &&
+                (Date.now() - state.lastSeasonalToggleMs > 2500) &&
+                Vision.isEventSeasonalExpanded(img)) {
+                state.lastSeasonalToggleMs = Date.now();
+                safeClick(COORDS.eventSeasonalToggle, false, "Seasonal");
+                sleep(350);
+                img = rawCapture();
+            }
 
-        if (config.eventCollectOres && !state.isPaused) {
+            if (config.eventCollectOres && !config.eventOreSwipeMode) {
+                oresToTap = Vision.scanEventOres(img);
+                DebugOverlay.setDetectedOres(oresToTap);
+            }
+
+            if (config.autoFreebiesEnabled && (Date.now() - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000)) {
+                state.lastFreebieCheck = Date.now();
+                img = handleFreebiesInside(rawCapture, img);
+                if (!Vision.isEventOpen(img)) ensureInsideEventFromImg(rawCapture, img);
+            }
+            Vision.updateDebugFromImage(img);
+            return true;
+        });
+
+        if (!ready || state.isPaused) return;
+
+        if (config.eventCollectOres) {
             if (config.eventOreSwipeMode) {
                 if (!Engine.isGameForeground(true)) return;
-                swipe(360, 850, 360, 2255, 500);
+                rawSwipe(360, 850, 360, 2255, 500, "Колонка 1");
                 sleep(60);
-                if (!state.isPaused && Engine.isGameForeground(true)) swipe(1080, 2255, 1080, 850, 500);
-                state.stats.eventOres += 2;
-                lifetimeStats.eventOres += 2;
+                if (!state.isPaused && Engine.isGameForeground(true)) {
+                    rawSwipe(1080, 2255, 1080, 850, 500, "Колонка 2");
+                }
+                if (!state.debugDryRun) {
+                    state.stats.eventOres += 2;
+                    lifetimeStats.eventOres += 2;
+                }
             } else {
-                const cols = [360, 1080];
-                for (let ci = 0; ci < cols.length; ci++) {
-                    for (let r = 0; r < 11; r++) {
-                        if (state.isPaused) return;
-                        let cy = 862 + r * 138;
-                        if (Vision.hasEventOreAt(img, cols[ci], cy)) {
-                            if (config.eventOreHoldMs > 55) {
-                                if (!Engine.isGameForeground(true)) return;
-                                press(cols[ci] + random(-5, 5), cy + random(-5, 5), config.eventOreHoldMs);
-                                sleep(25);
-                            } else {
-                                if (!safeClick({ x: cols[ci], y: cy })) return;
-                                sleep(45);
-                            }
-                            state.stats.eventOres++;
-                            lifetimeStats.eventOres++;
-                        }
+                for (let i = 0; i < oresToTap.length && !state.isPaused; i++) {
+                    let pt = oresToTap[i];
+                    if (config.eventOreHoldMs > 55) {
+                        if (!Engine.isGameForeground(true)) return;
+                        rawPress(pt.x + random(-5, 5), pt.y + random(-5, 5), config.eventOreHoldMs, "Руда");
+                        sleep(25);
+                    } else {
+                        if (!safeClick(pt, false, "Руда")) return;
+                        sleep(45);
+                    }
+                    if (!state.debugDryRun) {
+                        state.stats.eventOres++;
+                        lifetimeStats.eventOres++;
                     }
                 }
             }
         }
 
-        if (config.eventCatchSnowflakes && !state.isPaused) {
-            let flakes = Vision.findSnowflakes(img);
-            for (let i = 0; i < flakes.length && !state.isPaused; i++) {
-                if (!safeClick(flakes[i])) return;
-                state.stats.eventFlakes++;
-                lifetimeStats.eventFlakes++;
-                sleep(50);
-            }
-        }
-
-        checkFreebies(img);
-        Hud.updateTelemetry();
-
         let delay = config.oledCurtainEnabled ? Math.max(1500, config.eventLoopDelayMs) : config.eventLoopDelayMs;
+        if (state.debugDryRun) delay = Math.max(550, config.eventLoopDelayMs);
         sleep(delay + random(0, 40));
     }
 
+    function runOneShotDiagnostic() {
+        let report = "";
+        Screen.withCurtainHidden(function(rawCapture) {
+            let img = rawCapture();
+            Vision.updateDebugFromImage(img);
+            if (!img) {
+                report = "❌ Не удалось получить снимок экрана (проверьте разрешение и ориентацию).";
+                return;
+            }
+            let ores = Vision.scanEventOres(img);
+            report = "📐 Размер кадра: " + img.getWidth() + "×" + img.getHeight() +
+                "\n💣 Вкладка бомб: " + (Vision.isBombTabOpen(img) ? "ДА" : "НЕТ") +
+                "\n🔥 Режим огня: " + Vision.detectFireMode(img) +
+                "\n🎁 Полоска Freebie: " + (Vision.hasFreebieBadge(img) ? "ЕСТЬ" : "нет") +
+                "\n🛒 Магазин открыт: " + (Vision.isShopOpen(img) ? "ДА" : "нет") +
+                "\n🪲 Окно жука: " + (Vision.isLootbugOpen(img) ? "ДА" : "нет") +
+                "\n🎄 Окно Ивента: " + (Vision.isEventOpen(img) ? "ДА" : "нет") +
+                (Vision.isEventOpen(img) ? ("\n   ├ Fight: " + (Vision.isEventFightOpen(img) ? "ДА" : "НЕТ") +
+                "\n   ├ Seasonal: " + (Vision.isEventSeasonalExpanded(img) ? "РАСКРЫТ" : "свёрнут") +
+                "\n   └ Руд на поле: " + ores.length + " шт.") : "");
+        });
+        return report;
+    }
+
     return {
+        runUnifiedCheck: runUnifiedCheck,
         ensureFireMode: ensureFireMode,
-        handleLootbugPopup: handleLootbugPopup,
-        checkLootbug: checkLootbug,
-        checkFreebies: checkFreebies,
         runFarmStep: runFarmStep,
         runChargeCycle: runChargeCycle,
         runEventStep: runEventStep,
+        runOneShotDiagnostic: runOneShotDiagnostic,
         exitEvent: function() {
             state.lastEventVerifiedMs = 0;
-            if (Vision.isEventOpen(Screen.captureClean())) {
-                safeClick(COORDS.eventCloseX);
+            if (!state.debugDryRun && Vision.isEventOpen(Screen.captureClean())) {
+                safeClick(COORDS.eventCloseX, false, "Выход Ивент");
                 sleep(500);
             }
         }
@@ -1239,29 +1763,34 @@ const Engine = {
         if (paused) {
             Storage.saveLifetime();
             Screen.restore();
+            Hud.wake();
         } else {
             state.justResumedAt = Date.now();
             state.lastEventVerifiedMs = 0;
+            state.hudBrightUntilMs = Date.now() + 2500;
             Screen.dim();
         }
         Hud.setPausedUI(paused);
         if (config.autoCollapseOnStart) Hud.setDrawerOpen(paused);
+        Hud.syncDim();
         Hud.updateTelemetry();
     },
     toggleRun: function() {
+        Hud.wake();
         if (state.isPaused) {
             if (!Engine.isGameForeground(false)) return toast("Откройте Idle Obelisk Miner!");
             if (Engine.isBatteryLow()) return toast("🔋 Заряд ≤ " + config.batteryMinPercent + "%! Подключите зарядку.");
             state.lastFireSyncCheck = 0;
             state.watchdogMissCount = 0;
             Engine.setPaused(false);
-            toast("Запуск");
+            toast(state.debugDryRun ? "Запуск (ТЕСТ БЕЗ КЛИКОВ)" : "Запуск");
         } else {
             Engine.setPaused(true);
             toast("Пауза");
         }
     },
     switchMode: function(newMode, syncFire) {
+        Hud.wake();
         state.currentMode = newMode;
         state.autoPhase = "FARM";
         state.autoFarmElapsedMs = 0;
@@ -1274,7 +1803,7 @@ const Engine = {
         state.lastFireSyncCheck = 0;
         Hud.updateModeBtn();
 
-        if (syncFire) {
+        if (syncFire && !state.debugDryRun) {
             let gen = ++state.fireSyncGeneration;
             threads.start(function() {
                 try {
@@ -1301,6 +1830,14 @@ const Engine = {
 const Menus = (function() {
     const modeLabel = (m) => ({ FARM: "💣 Фарм", CHARGE: "⚡ Зарядка", AUTO: "🔄 Авто-цикл", EVENT: "🎄 Ивент" }[m] || m);
     const cherryLabel = (t) => ({ GEM: "💎 Gem", D20: "🎲 D20", BATTERY: "🔋 Battery" }[t || config.cherryTarget]);
+    const sleepActionLabel = () => {
+        if (config.sleepAction === "EXIT") return "✖ Закрыть скрипт";
+        if (config.sleepAction === "PROFILE") {
+            let p = Storage.findProfile(config.sleepTargetProfileId);
+            return "🔄 Профиль: " + (p ? p.name : "не выбран!");
+        }
+        return "⏸ Поставить на паузу";
+    };
 
     function promptInt(breadcrumb, label, key, minVal, maxVal) {
         let val = dialogs.rawInput(breadcrumb + " › " + label, String(config[key]));
@@ -1321,8 +1858,28 @@ const Menus = (function() {
         Storage.syncActiveConfig();
     }
 
+    function openChargeConstructor(bc) {
+        while (true) {
+            let c = dialogs.select(bc + " › Конструктор бомб", [
+                "💎 Gem в начале цикла: " + (config.chargeStartGem ? "ВКЛ" : "ВЫКЛ"),
+                "♾ Infinity в начале цикла: " + (config.chargeStartInfinity ? "ВКЛ" : "ВЫКЛ"),
+                "🎲 D20 внутри комбо: " + (config.chargeUseD20 ? "ВКЛ" : "ВЫКЛ"),
+                "💎 Gem в конце цикла: " + (config.chargeEndGem ? "ВКЛ" : "ВЫКЛ"),
+                "♾ Infinity в конце цикла: " + (config.chargeEndInfinity ? "ВКЛ" : "ВЫКЛ"),
+                "🧲 Кликов по магниту: " + config.magnetClicks + (config.magnetClicks === 0 ? " (пропуск)" : " шт."),
+                "⬅ Назад"
+            ]);
+            if (c === -1 || c === 6) break;
+            if (c === 0) toggleKey("chargeStartGem");
+            else if (c === 1) toggleKey("chargeStartInfinity");
+            else if (c === 2) toggleKey("chargeUseD20");
+            else if (c === 3) toggleKey("chargeEndGem");
+            else if (c === 4) toggleKey("chargeEndInfinity");
+            else if (c === 5) promptInt(bc, "Кликов по Charge Magnet (0 = пропускать)", "magnetClicks", 0);
+        }
+    }
+
     const ALL_SETTINGS = [
-        // --- Фарм ---
         { cat: "FARM", kw: "задержка переключение трансмут изобилие бомб", label: () => "⚡ Задержка между бомбами: " + config.farmSwitchDelayMs + " мс",
           action: (bc) => promptInt(bc, "Задержка между Transmuter и Plenty (мс, 15–200)", "farmSwitchDelayMs", 15, 200) },
         { cat: "FARM", kw: "пауза этажа возрождение", label: () => "⏱ Пауза этажа: " + config.floorRespawnDelay + " мс",
@@ -1334,7 +1891,6 @@ const Menus = (function() {
         { cat: "FARM", kw: "скорость пауза ударов кирки", label: () => "⚡ Скорость ударов кирки: " + config.farmFinishTapDelayMs + " мс",
           action: (bc) => promptInt(bc, "Пауза между ударами кирки (мс, 20–300)", "farmFinishTapDelayMs", 20, 300) },
 
-        // --- Зарядка и Авто-цикл ---
         { cat: "CHARGE", kw: "черри цель battery gem d20", label: () => "🍒 Цель Cherry Bomb: " + cherryLabel(),
           action: (bc) => {
               let t = ["BATTERY", "GEM", "D20"], tc = dialogs.select(bc + " › Цель Cherry", ["🔋 Battery (кап бомб)", "💎 Gem (гемы)", "🎲 D20"]);
@@ -1342,9 +1898,9 @@ const Menus = (function() {
           } },
         { cat: "CHARGE", kw: "комбо повторов связка", label: () => "🔁 Повторов комбо: " + config.comboRepeats + " раз",
           action: (bc) => promptInt(bc, "Повторов Cherry → Цель → D20", "comboRepeats", 1) },
-        { cat: "CHARGE", kw: "магнит charge magnet кликов", label: () => "🧲 Кликов по магниту: " + config.magnetClicks + " шт.",
-          action: (bc) => promptInt(bc, "Кликов по Charge Magnet", "magnetClicks", 1) },
-        { cat: "CHARGE", kw: "выстрелов задержка кликов", label: () => "🎯 Выстрелов: " + config.shotsPerBomb + " | Задержка: " + config.clickDelay + " мс",
+        { cat: "CHARGE", kw: "конструктор состав бомб gem infinity d20 магнит", label: () => "🧩 Конструктор бомб и магнита (Magnet: " + config.magnetClicks + ")",
+          action: (bc) => openChargeConstructor(bc) },
+        { cat: "CHARGE", kw: "выстрелов задержка кликов темп", label: () => "🎯 Выстрелов: " + config.shotsPerBomb + " | Задержка: " + config.clickDelay + " мс",
           action: (bc) => {
               let sub = dialogs.select(bc + " › Темп Зарядки", [
                   "🎯 Выстрелов на бомбу: " + config.shotsPerBomb + " шт.",
@@ -1361,15 +1917,12 @@ const Menus = (function() {
               }
           } },
 
-        // --- Ивент ---
         { cat: "EVENT", kw: "ивент руды собирать", label: () => "⛏ Собирать руды на поле: " + (config.eventCollectOres ? "ВКЛ" : "ВЫКЛ"),
           action: () => toggleKey("eventCollectOres") },
         { cat: "EVENT", kw: "ивент способ свайп тап", label: () => "👆 Способ добычи: " + (config.eventOreSwipeMode ? "Свайп" : "Умный тап (CV)"),
           action: () => toggleKey("eventOreSwipeMode") },
         { cat: "EVENT", kw: "ивент удержание зажатие руда", label: () => "✋ Удержание на руде: " + config.eventOreHoldMs + " мс",
           action: (bc) => promptInt(bc, "Длительность нажатия на руду Ивента (мс, 40–300)", "eventOreHoldMs", 40, 300) },
-        { cat: "EVENT", kw: "ивент снежинки ловить", label: () => "❄ Ловить снежинки: " + (config.eventCatchSnowflakes ? "ВКЛ" : "ВЫКЛ"),
-          action: () => toggleKey("eventCatchSnowflakes") },
         { cat: "EVENT", kw: "ивент seasonal сворачивать", label: () => "📌 Сворачивать Seasonal: " + (config.eventAutoCollapseSeasonal ? "ВКЛ" : "ВЫКЛ"),
           action: () => toggleKey("eventAutoCollapseSeasonal") },
         { cat: "EVENT", kw: "ивент гибрид бомбы минут", label: () => "💣 Гибрид с бомбами: " + (config.eventHybridBombMinutes > 0 ? config.eventHybridBombMinutes + " мин" : "ВЫКЛ (24/7)"),
@@ -1377,7 +1930,6 @@ const Menus = (function() {
         { cat: "EVENT", kw: "ивент задержка пауза поля", label: () => "⏱ Пауза скана поля: " + config.eventLoopDelayMs + " мс",
           action: (bc) => promptInt(bc, "Пауза цикла Ивента (мс, от 100)", "eventLoopDelayMs", 100) },
 
-        // --- Freebies и Жуки ---
         { cat: "SMART", kw: "фриби подарки магазин freebies", label: () => "🎁 Авто-сбор Freebies: " + (config.autoFreebiesEnabled ? "ВКЛ (" + config.freebieCheckIntervalSec + "с)" : "ВЫКЛ"),
           action: (bc) => {
               toggleKey("autoFreebiesEnabled");
@@ -1391,13 +1943,28 @@ const Menus = (function() {
         { cat: "SMART", kw: "жуки buy checked гемы покупка", label: () => "💎 Нажимать Buy Checked: " + (config.lootbugBuyChecked ? "ВКЛ" : "ВЫКЛ"),
           action: () => toggleKey("lootbugBuyChecked") },
 
-        // --- Экран, OLED и Защита ---
+        { cat: "SCREEN", kw: "вид интерфейс панель боковая верхняя вырез", label: () => "🪟 Вид панели: " + (state.hudStyle === "SIDE" ? "Боковая плитка" : "Верхняя с вырезом"),
+          action: () => Hud.setHudStyle(state.hudStyle === "SIDE" ? "TOP" : "SIDE") },
         { cat: "SCREEN", kw: "шторка олед затемнение oled", label: () => "🌑 OLED-шторка: " + (config.oledCurtainEnabled ? "ВКЛ (" + config.oledCurtainOpacity + "%)" : "ВЫКЛ"),
           action: () => { toggleKey("oledCurtainEnabled"); Hud.updateCurtainBtn(); } },
         { cat: "SCREEN", kw: "плотность прозрачность шторки", label: () => "🌗 Плотность шторки: " + config.oledCurtainOpacity + "%",
           action: (bc) => {
               let ops = [85, 92, 95, 98, 100], oc = dialogs.select(bc + " › Плотность шторки", ["85%", "92%", "95%", "98%", "100% (полностью чёрный)"]);
               if (oc >= 0) { config.oledCurtainOpacity = ops[oc]; Storage.syncActiveConfig(); }
+          } },
+        { cat: "SCREEN", kw: "приглушать панель прозрачность старт выгорание", label: () => "🌫 Приглушать панель при работе: " + (config.hudDimEnabled ? "ВКЛ (" + config.hudDimOpacity + "%)" : "ВЫКЛ"),
+          action: (bc) => {
+              let sub = dialogs.select(bc + " › Затемнение панели", [
+                  "Приглушать при старте: " + (config.hudDimEnabled ? "ВКЛ" : "ВЫКЛ"),
+                  "Видимость в работе: " + config.hudDimOpacity + "%",
+                  "⬅ Назад"
+              ]);
+              if (sub === 0) toggleKey("hudDimEnabled");
+              else if (sub === 1) {
+                  let vals = [15, 25, 30, 40, 60];
+                  let vc = dialogs.select(bc + " › Видимость панели", ["15% (едва заметна)", "25%", "30%", "40%", "60%"]);
+                  if (vc >= 0) { config.hudDimOpacity = vals[vc]; Storage.syncActiveConfig(); }
+              }
           } },
         { cat: "SCREEN", kw: "яркость подсветка экран 1/255", label: () => "🔅 Яркость 1/255: " + (config.dimScreenEnabled ? "ВКЛ" : "ВЫКЛ"),
           action: () => toggleKey("dimScreenEnabled") },
@@ -1408,8 +1975,36 @@ const Menus = (function() {
               toggleKey("batteryGuardEnabled");
               if (config.batteryGuardEnabled) promptInt(bc, "Порог заряда батареи (%)", "batteryMinPercent", 5, 95);
           } },
-        { cat: "SCREEN", kw: "сон таймер sleep выключение", label: () => "🌙 Таймер сна: " + (config.sleepTimerMinutes > 0 ? config.sleepTimerMinutes + " мин" : "ВЫКЛ"),
-          action: (bc) => { if (promptInt(bc, "Автопауза через (мин, 0 = выкл)", "sleepTimerMinutes", 0)) state.sleepElapsedMs = 0; } },
+        { cat: "SCREEN", kw: "сон таймер sleep выключение профиль действие", label: () => "🌙 Таймер сна: " + (config.sleepTimerMinutes > 0 ? config.sleepTimerMinutes + " мин → " + sleepActionLabel() : "ВЫКЛ"),
+          action: (bc) => {
+              let sub = dialogs.select(bc + " › Таймер сна", [
+                  "⏱ Время (мин, 0 = выкл): " + config.sleepTimerMinutes,
+                  "🎯 Действие: " + sleepActionLabel(),
+                  "⬅ Назад"
+              ]);
+              if (sub === 0) {
+                  if (promptInt(bc, "Минут до срабатывания (0 = выкл)", "sleepTimerMinutes", 0)) state.sleepElapsedMs = 0;
+              } else if (sub === 1) {
+                  let ac = dialogs.select(bc + " › Действие по таймеру", [
+                      "⏸ Поставить на паузу",
+                      "✖ Закрыть скрипт",
+                      "🔄 Переключить профиль..."
+                  ]);
+                  if (ac === 0) { config.sleepAction = "PAUSE"; Storage.syncActiveConfig(); }
+                  else if (ac === 1) { config.sleepAction = "EXIT"; Storage.syncActiveConfig(); }
+                  else if (ac === 2) {
+                      let list = Storage.getProfiles(), names = [];
+                      for (let i = 0; i < list.length; i++) names.push(list[i].name);
+                      let pc = dialogs.select(bc + " › Профиль после таймера", names);
+                      if (pc >= 0) {
+                          config.sleepAction = "PROFILE";
+                          config.sleepTargetProfileId = list[pc].id;
+                          Storage.syncActiveConfig();
+                      }
+                  }
+                  Hud.updateTelemetry();
+              }
+          } },
         { cat: "SCREEN", kw: "watchdog сторож вне игры защита", label: () => "🛡 Watchdog (" + (config.watchdogEnabled ? "ВКЛ" : "ВЫКЛ") + ") и Вне игры (" + (config.safetyCheckEnabled ? "ВКЛ" : "ВЫКЛ") + ")",
           action: (bc) => {
               let sub = dialogs.select(bc + " › Безопасность", [
@@ -1461,15 +2056,52 @@ const Menus = (function() {
         }
     }
 
+    function openDebugMenu() {
+        let bc = "⚙ Настройки › 🧪 Отладка и тест зон";
+        while (true) {
+            let c = dialogs.select(bc, [
+                "👁 Визуальный слой зон и кликов: " + (state.debugOverlayEnabled ? "ВКЛ" : "ВЫКЛ"),
+                "🚫 Тест без реальных кликов (Dry Run): " + (state.debugDryRun ? "ВКЛ" : "ВЫКЛ"),
+                "📷 Разовая проверка экрана (снимок + отчёт)",
+                "⬅ Назад в «Настройки»"
+            ]);
+            if (c === -1 || c === 3) break;
+            if (c === 0) {
+                state.debugOverlayEnabled = !state.debugOverlayEnabled;
+                if (!state.debugOverlayEnabled) state.debugDryRun = false;
+                DebugOverlay.sync();
+                Hud.updateTelemetry();
+            } else if (c === 1) {
+                state.debugDryRun = !state.debugDryRun;
+                if (state.debugDryRun && !state.debugOverlayEnabled) {
+                    state.debugOverlayEnabled = true;
+                    DebugOverlay.sync();
+                }
+                Hud.updateTelemetry();
+            } else if (c === 2) {
+                let rep = Runners.runOneShotDiagnostic();
+                dialogs.alert(bc + " › Результат снимка", rep);
+            }
+        }
+    }
+
     function statsReport() {
         let s = state.stats, l = lifetimeStats;
+        let rateBlock = "";
+        if (s.activeMs >= 5000) {
+            let h = s.activeMs / 3600000;
+            let r = (n) => Math.round(n / h);
+            rateBlock = "\n\n--- Скорость (в час) ---\n💣" + r(s.farmThrows) + "/ч (⛏" + r(s.farmFinished) + "/ч) ⚡" + r(s.chargeCycles) + "/ч" +
+                "\n🎄" + r(s.eventOres) + "/ч | 🪲" + r(s.lootbugs) + "/ч 🎁" + r(s.freebies) + "/ч";
+        }
         return "📌 Профиль: " + Storage.getActiveProfile().name +
             "\n\n--- Текущая сессия ---\n⏱ " + formatDuration(s.activeMs / 1000) +
             " | 💣" + s.farmThrows + " (⛏" + s.farmFinished + ") ⚡" + s.chargeCycles +
-            "\n🎄" + s.eventOres + " ❄" + s.eventFlakes + " | 🪲" + s.lootbugs + " 🎁" + s.freebies +
+            "\n🎄" + s.eventOres + " | 🪲" + s.lootbugs + " 🎁" + s.freebies +
+            rateBlock +
             "\n\n--- За всё время ---\n⏱ " + formatDuration(l.totalMs / 1000) +
             " | 💣" + l.farmThrows + " (⛏" + l.farmFinished + ") ⚡" + l.chargeCycles +
-            "\n🎄" + l.eventOres + " ❄" + l.eventFlakes + " | 🪲" + l.lootbugs + " 🎁" + l.freebies;
+            "\n🎄" + l.eventOres + " | 🪲" + l.lootbugs + " 🎁" + l.freebies;
     }
 
     function activateProfile(prof) {
@@ -1505,7 +2137,7 @@ const Menus = (function() {
                 }
             } else if (c === 2) {
                 if (prof.id !== Storage.getActiveId()) activateProfile(prof);
-                openRoot();
+                openRootBody();
                 break;
             } else if (c === 3 && dialogs.confirm(bc, "Перезаписать профиль текущими настройками?")) {
                 prof.settings = Storage.cloneSettings(config);
@@ -1537,7 +2169,7 @@ const Menus = (function() {
         }
     }
 
-    function openProfiles(fromSettings) {
+    function openProfilesBody(fromSettings) {
         let bc = fromSettings ? "⚙ Настройки › 🎛 Профили" : "🎛 Профили";
         while (true) {
             let list = Storage.getProfiles(), items = [];
@@ -1571,10 +2203,10 @@ const Menus = (function() {
         let bc = "⚙ Настройки › 📊 Статистика и Сброс";
         while (true) {
             let s = dialogs.select(bc, [
-                "📈 Показать сводку (Сессия + Всего)",
+                "📈 Показать сводку (Сессия + Темп + Всего)",
                 "🔄 Сбросить статистику сессии",
                 "🗑 Сбросить общую статистику",
-                "📍 Вернуть верхнюю панель по центру",
+                "📍 Вернуть все позиции панелей по умолчанию",
                 "♻ Сбросить настройки профиля «" + Storage.getActiveProfile().name + "»",
                 "⬅ Назад в «Настройки»"
             ]);
@@ -1587,11 +2219,12 @@ const Menus = (function() {
                 toast("Сессия обнулена");
             } else if (s === 2 && dialogs.confirm(bc, "Очистить общую статистику за всё время?")) {
                 Storage.resetLifetime();
+                Hud.updateTelemetry();
                 toast("Очищено");
             } else if (s === 3) {
-                let p = Storage.resetHudPos();
-                Hud.setPosition(p.x, p.y);
-                toast("Панель возвращена по центру");
+                Storage.resetAllHudPos();
+                Hud.applyLayout();
+                toast("Позиции панелей сброшены");
             } else if (s === 4 && dialogs.confirm(bc, "Сбросить настройки профиля по умолчанию?")) {
                 Storage.resetActiveConfig();
                 Hud.updateCurtainBtn();
@@ -1601,7 +2234,7 @@ const Menus = (function() {
         }
     }
 
-    function openRoot() {
+    function openRootBody() {
         const rootBc = "⚙ Настройки (" + APP_VERSION + ")";
         while (true) {
             let c = dialogs.select(rootBc, [
@@ -1609,27 +2242,45 @@ const Menus = (function() {
                 "🎛 Профили (сейчас: " + Storage.getActiveProfile().name + ")",
                 "💣 Фарм (кирка и паузы)",
                 "⚡ Зарядка и Авто-цикл",
-                "🎄 Ивент (руды и снежинки)",
+                "🎄 Ивент (руды)",
                 "🎁 Freebies и Жуки",
-                "🛡 Экран, OLED и Сон",
+                "🛡 Экран, OLED, Панель и Сон",
+                "🧪 Отладка и тест зон" + (state.debugOverlayEnabled ? " [ВКЛ]" : ""),
                 "📊 Статистика и Сброс",
                 "✅ Закрыть"
             ]);
-            if (c === -1 || c === 8) break;
+            if (c === -1 || c === 9) break;
             if (c === 0) openSearch();
-            else if (c === 1) openProfiles(true);
+            else if (c === 1) openProfilesBody(true);
             else if (c === 2) openCategory("FARM", "⚙ Настройки › 💣 Фарм", "Настройки");
             else if (c === 3) openCategory("CHARGE", "⚙ Настройки › ⚡ Зарядка и Авто", "Настройки");
             else if (c === 4) openCategory("EVENT", "⚙ Настройки › 🎄 Ивент", "Настройки");
             else if (c === 5) openCategory("SMART", "⚙ Настройки › 🎁 Freebies и Жуки", "Настройки");
-            else if (c === 6) openCategory("SCREEN", "⚙ Настройки › 🛡 Экран, OLED и Сон", "Настройки");
-            else if (c === 7) openStats();
+            else if (c === 6) openCategory("SCREEN", "⚙ Настройки › 🛡 Экран, OLED и Панель", "Настройки");
+            else if (c === 7) openDebugMenu();
+            else if (c === 8) openStats();
         }
     }
 
+    function withMenuLock(fn) {
+        if (state.isMenuOpen) return;
+        state.isMenuOpen = true;
+        Engine.setPaused(true);
+        threads.start(function() {
+            try { fn(); }
+            catch (e) { console.error(e); }
+            finally { state.isMenuOpen = false; }
+        });
+    }
+
     return {
-        openRoot: openRoot,
-        openProfiles: () => openProfiles(false),
+        openRoot: () => withMenuLock(openRootBody),
+        openProfiles: () => withMenuLock(() => openProfilesBody(false)),
+        openExitConfirm: () => withMenuLock(() => {
+            if (state.stats.activeMs <= 5000 || dialogs.confirm("Итоги сессии — Выйти?", statsReport() + "\n\nЗакрыть?")) {
+                Engine.exitApp();
+            }
+        }),
         statsReport: statsReport
     };
 })();
@@ -1638,34 +2289,65 @@ const Menus = (function() {
 // 8. ПРИВЯЗКА КНОПОК И ЗАПУСК ПОТОКОВ
 // ============================================================================
 
-Hud.win.btnToggle.click(() => Engine.toggleRun());
-Hud.win.btnDrawer.click(() => Hud.setDrawerOpen(!state.isDrawerOpen));
-
 function quickCurtainToggle() {
+    Hud.wake();
     config.oledCurtainEnabled = !config.oledCurtainEnabled;
     Storage.syncActiveConfig();
     Hud.updateCurtainBtn();
     Screen.syncCurtain();
     toast(config.oledCurtainEnabled ? "OLED-шторка ВКЛ" : "OLED-шторка ВЫКЛ");
 }
-Hud.win.btnCurtain.click(quickCurtainToggle);
 
-Hud.win.btnMode.click(() => {
+function quickModeCycle() {
     const order = ["FARM", "CHARGE", "AUTO", "EVENT"];
     let next = order[(order.indexOf(state.currentMode) + 1) % order.length];
     Engine.switchMode(next, true);
-});
+}
 
-Hud.win.btnProfiles.click(() => { Engine.setPaused(true); threads.start(Menus.openProfiles); });
-Hud.win.btnSettings.click(() => { Engine.setPaused(true); threads.start(Menus.openRoot); });
-Hud.win.btnExit.click(() => {
-    Engine.setPaused(true);
-    threads.start(() => {
-        if (state.stats.activeMs <= 5000 || dialogs.confirm("Итоги сессии — Выйти?", Menus.statsReport() + "\n\nЗакрыть?")) {
-            Engine.exitApp();
-        }
-    });
-});
+function quickDrawerToggle() {
+    Hud.wake();
+    Hud.setDrawerOpen(!state.isDrawerOpen);
+}
+
+function quickStyleSwitch() {
+    Hud.wake();
+    let next = (state.hudStyle === "SIDE") ? "TOP" : "SIDE";
+    Hud.setHudStyle(next);
+    toast(next === "SIDE" ? "Панель: Боковая плитка" : "Панель: Верхняя с вырезом");
+}
+
+function cycleStatsTab() {
+    Hud.wake();
+    state.statsTab = (state.statsTab + 1) % 3;
+    Hud.updateTelemetry();
+}
+
+Hud.win.sBtnToggle.click(() => Engine.toggleRun());
+Hud.win.sBtnMode.click(quickModeCycle);
+Hud.win.sBtnCurtain.click(quickCurtainToggle);
+Hud.win.sBtnDrawer.click(quickDrawerToggle);
+Hud.win.sBtnDrawer.longClick(() => { quickStyleSwitch(); return true; });
+Hud.win.sBtnStyle.click(quickStyleSwitch);
+Hud.win.sBtnMin.click(() => { Hud.wake(); Hud.setMinimized(true); });
+Hud.win.sBtnProfiles.click(Menus.openProfiles);
+Hud.win.sBtnSettings.click(Menus.openRoot);
+Hud.win.sBtnExit.click(Menus.openExitConfirm);
+Hud.win.sTxtStats.click(cycleStatsTab);
+
+Hud.win.mBtnToggle.click(() => Engine.toggleRun());
+Hud.win.mBtnExpand.click(() => { Hud.wake(); Hud.setMinimized(false); });
+
+Hud.win.tBtnToggle.click(() => Engine.toggleRun());
+Hud.win.tBtnMode.click(quickModeCycle);
+Hud.win.tBtnCurtain.click(quickCurtainToggle);
+Hud.win.tBtnDrawer.click(quickDrawerToggle);
+Hud.win.tBtnDrawer.longClick(() => { quickStyleSwitch(); return true; });
+Hud.win.tBtnMin.click(() => { Hud.wake(); Hud.setMinimized(true); });
+Hud.win.tBtnMin.longClick(() => { quickStyleSwitch(); return true; });
+Hud.win.tBtnProfiles.click(Menus.openProfiles);
+Hud.win.tBtnSettings.click(Menus.openRoot);
+Hud.win.tBtnExit.click(Menus.openExitConfirm);
+Hud.win.tTxtStats.click(cycleStatsTab);
 
 events.observeKey();
 events.onKeyDown("volume_down", () => Engine.exitApp());
@@ -1675,7 +2357,7 @@ Hud.updateModeBtn();
 Engine.setPaused(true);
 toast("авто бомбы " + APP_VERSION + " готовы (на паузе).");
 
-// Поток телеметрии, сна и батареи (1 раз/сек)
+// Поток телеметрии, затемнения панели, сна и батареи (1 раз/сек)
 threads.start(function() {
     let lastTick = Date.now();
     while (true) {
@@ -1684,6 +2366,8 @@ threads.start(function() {
             let now = Date.now(), delta = now - lastTick;
             lastTick = now;
             if (state.isPaused) continue;
+
+            Hud.syncDim();
 
             state.stats.activeMs += delta;
             lifetimeStats.totalMs += delta;
@@ -1695,10 +2379,31 @@ threads.start(function() {
 
             if (config.sleepTimerMinutes > 0 && (state.sleepElapsedMs += delta) >= config.sleepTimerMinutes * 60000) {
                 state.sleepElapsedMs = 0;
-                Engine.setPaused(true);
                 try { device.vibrate(400); } catch (e) {}
-                toast("🌙 Таймер сна: фарм завершён!");
-                continue;
+
+                if (config.sleepAction === "EXIT") {
+                    toast("🌙 Таймер сна: выход из скрипта!");
+                    Engine.exitApp();
+                    return;
+                } else if (config.sleepAction === "PROFILE") {
+                    let targetProf = Storage.findProfile(config.sleepTargetProfileId);
+                    if (targetProf) {
+                        Storage.setActiveProfile(targetProf);
+                        Hud.updateCurtainBtn();
+                        Screen.dim();
+                        Engine.switchMode(targetProf.mode || "AUTO", true);
+                        toast("🌙 Таймер сна → профиль «" + targetProf.name + "»");
+                        continue;
+                    } else {
+                        Engine.setPaused(true);
+                        toast("🌙 Профиль для перехода не найден — пауза!");
+                        continue;
+                    }
+                } else {
+                    Engine.setPaused(true);
+                    toast("🌙 Таймер сна: фарм завершён!");
+                    continue;
+                }
             }
 
             if (Engine.isBatteryLow()) {
@@ -1729,26 +2434,25 @@ threads.start(function() {
             if (state.currentMode === "EVENT") {
                 if (state.eventHybridPhase === "EVENT") {
                     Runners.runEventStep();
-                    if (config.eventHybridBombMinutes > 0 && !state.isPaused &&
+                    if (config.eventHybridBombMinutes > 0 && !state.isPaused && !state.debugDryRun &&
                         state.eventElapsedMs >= config.eventHybridBombMinutes * 60000) {
                         state.eventHybridPhase = "CHARGE";
                         state.eventChargeDone = 0;
                         state.lastFireSyncCheck = 0;
                         toast("💣 Выход из Ивента для сброса бомб");
                         Runners.exitEvent();
-                        Runners.checkLootbug();
+                        Runners.runUnifiedCheck(null, config.autoLootbugEnabled, false, false);
                         Hud.updateTelemetry();
                     }
                 } else {
                     Runners.runChargeCycle();
-                    if (!state.isPaused && ++state.eventChargeDone >= config.autoChargeCycles) {
+                    if (!state.isPaused && !state.debugDryRun && ++state.eventChargeDone >= config.autoChargeCycles) {
                         state.eventHybridPhase = "EVENT";
                         state.eventElapsedMs = 0;
                         state.eventChargeDone = 0;
-                        Runners.checkLootbug();
+                        Runners.runUnifiedCheck(null, config.autoLootbugEnabled, false, false);
                         toast("🎄 Возврат в Ивент");
                     }
-                    Runners.checkFreebies();
                     Hud.updateTelemetry();
                 }
                 continue;
@@ -1756,18 +2460,13 @@ threads.start(function() {
 
             if (state.currentMode === "FARM") {
                 Runners.runFarmStep();
-                Runners.checkLootbug();
-                Runners.checkFreebies();
             } else if (state.currentMode === "CHARGE") {
                 Runners.runChargeCycle();
-                Runners.checkLootbug();
-                Runners.checkFreebies();
             } else {
                 if (state.autoPhase === "FARM") {
                     Runners.runFarmStep();
-                    Runners.checkLootbug();
-                    Runners.checkFreebies();
-                    if (!state.isPaused && state.autoFarmElapsedMs >= Math.max(1, config.autoFarmMinutes) * 60000) {
+                    if (!state.isPaused && !state.debugDryRun &&
+                        state.autoFarmElapsedMs >= Math.max(1, config.autoFarmMinutes) * 60000) {
                         state.autoPhase = "CHARGE";
                         state.autoChargeDone = 0;
                         state.lastFireSyncCheck = 0;
@@ -1776,7 +2475,7 @@ threads.start(function() {
                     }
                 } else {
                     Runners.runChargeCycle();
-                    if (!state.isPaused && ++state.autoChargeDone >= config.autoChargeCycles) {
+                    if (!state.isPaused && !state.debugDryRun && ++state.autoChargeDone >= config.autoChargeCycles) {
                         state.autoPhase = "FARM";
                         state.autoFarmElapsedMs = 0;
                         state.autoChargeDone = 0;
@@ -1784,8 +2483,6 @@ threads.start(function() {
                         Runners.ensureFireMode("SLOW", false);
                         toast("💣 Возврат к Фарму");
                     }
-                    Runners.checkLootbug();
-                    Runners.checkFreebies();
                     Hud.updateTelemetry();
                 }
             }
