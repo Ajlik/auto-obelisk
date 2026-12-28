@@ -1,4 +1,4 @@
-// авто бомбы v 2.6.6 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.6.7 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.6.6";
+const APP_VERSION = "v 2.6.7";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -53,11 +53,11 @@ const DEFAULT_SETTINGS = {
     farmFinishMode: "PORTAL",         // "PORTAL" | "FIXED"
     farmFinishFixedTaps: 6,
     farmFinishMaxSec: 3,
-    farmFinishMaxTaps: 5,             // v 2.6.6: жёсткий потолок ударов на 1 этаж
+    farmFinishMaxTaps: 5,
     farmFinishTapDelayMs: 45,
     farmFinishBurstTaps: 1,
-    farmBombExplodeMs: 160,           // v 2.6.6: пауза до проверки взрыва (до спавна нового этажа)
-    useRootClicks: true,              // v 2.6.6: быстрые клики через RootAutomator
+    farmBombExplodeMs: 160,
+    useRootClicks: true,
     autoFarmMinutes: 15,
     autoChargeCycles: 1,
     autoFreebiesEnabled: true,
@@ -252,10 +252,10 @@ const lifetimeStats = Storage.getLifetime();
 state.currentMode = Storage.getActiveProfile().mode || "AUTO";
 
 // ============================================================================
-// 2.5. МОДУЛЬ ВВОДА: БЫСТРЫЙ ROOTAUTOMATOR + ЗАПАСНОЙ CLICK (Input)
+// 2.5. МОДУЛЬ ВВОДА: БЫСТРЫЙ ROOTAUTOMATOR + ЗАПАСНОЙ CLICK (TouchHelper)
 // ============================================================================
 
-const Input = (function() {
+const TouchHelper = (function() {
     let ra = null;
     let rootTried = false;
 
@@ -679,7 +679,6 @@ const Vision = (function() {
         return b >= 235 && g <= 105 && (b - r) >= 25;
     }
 
-    // v 2.6.6: точный поиск целей (160 px группировка)
     function analyzePortals(img) {
         if (!img) return { targets: [], totalPts: 0 };
         let targets = [];
@@ -691,7 +690,7 @@ const Vision = (function() {
                     let merged = false;
                     for (let i = 0; i < targets.length; i++) {
                         let dx = x - targets[i].x, dy = y - targets[i].y;
-                        if (dx * dx + dy * dy <= 25600) { // 160px
+                        if (dx * dx + dy * dy <= 25600) {
                             targets[i].hits++;
                             merged = true;
                             break;
@@ -708,7 +707,6 @@ const Vision = (function() {
         return { targets: valid, totalPts: totalPts };
     }
 
-    // Считает новые точки ВНЕ радиуса radiusPx от известных целей + общее число точек
     function scanPortalChanges(img, refTargets, radiusPx) {
         if (!img) return { totalPts: 0, outsidePts: 0 };
         let maxR2 = radiusPx * radiusPx;
@@ -732,7 +730,6 @@ const Vision = (function() {
         return { totalPts: totalPts, outsidePts: outsidePts };
     }
 
-    // Узкий квадрат (±40 px) строго на одной руде
     function isOreTargetAlive(img, cx, cy) {
         if (!img) return false;
         let x1 = Math.max(200, cx - 40), x2 = Math.min(1240, cx + 40);
@@ -931,7 +928,7 @@ const Runners = (function() {
     function safeClick(pt, ignorePause) {
         if (!ignorePause && state.isPaused) return false;
         if (!Engine.isGameForeground(!ignorePause)) return false;
-        Input.tap(pt.x + random(-4, 4), pt.y + random(-4, 4));
+        TouchHelper.tap(pt.x + random(-4, 4), pt.y + random(-4, 4));
         return true;
     }
 
@@ -1033,7 +1030,7 @@ const Runners = (function() {
 
         state.lastLootbugCheck = Date.now();
         if (!Engine.isGameForeground(true)) return;
-        Input.tap(COORDS.lootbugSpot.x + random(-8, 8), COORDS.lootbugSpot.y + random(-8, 8));
+        TouchHelper.tap(COORDS.lootbugSpot.x + random(-8, 8), COORDS.lootbugSpot.y + random(-8, 8));
         sleep(320);
         handleLootbugPopup();
     }
@@ -1108,7 +1105,6 @@ const Runners = (function() {
         return true;
     }
 
-    // v 2.6.6: быстрая проверка сразу после взрыва (до спавна нового этажа), узкий радиус и жёсткий лимит ударов
     function finishSurvivingOres() {
         if (!config.farmFinishOresEnabled || state.isPaused) return false;
 
@@ -1116,7 +1112,7 @@ const Runners = (function() {
             let taps = Math.max(1, config.farmFinishFixedTaps);
             for (let k = 0; k < taps && !state.isPaused; k++) {
                 if (!Engine.isGameForeground(true)) return false;
-                Input.tap(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25));
+                TouchHelper.tap(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25));
                 sleep(config.farmFinishTapDelayMs + random(0, 12));
             }
             state.stats.farmFinished++;
@@ -1136,7 +1132,7 @@ const Runners = (function() {
 
             let info = Vision.analyzePortals(img0);
             let targets = info.targets;
-            if (!targets.length) return; // Бомбы уже всё снесли — 0 ударов киркой!
+            if (!targets.length) return;
 
             let prevTotalPts = info.totalPts;
             state.stats.farmFinished++;
@@ -1152,7 +1148,7 @@ const Runners = (function() {
             while (!state.isPaused && targets.length > 0 && tapsDone < maxTaps && (Date.now() - startMs < maxMs)) {
                 for (let k = 0; k < burst && tapsDone < maxTaps && !state.isPaused; k++) {
                     if (!Engine.isGameForeground(true)) return;
-                    Input.tap(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25));
+                    TouchHelper.tap(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25));
                     tapsDone++;
                     sleep(config.farmFinishTapDelayMs + random(0, 10));
                 }
@@ -1166,7 +1162,6 @@ const Runners = (function() {
                     break;
                 }
 
-                // Строгий контроль смены этажа (радиус 65px + скачок общего числа точек)
                 let scan = Vision.scanPortalChanges(img, targets, 65);
                 if (scan.outsidePts >= 4 || scan.totalPts > prevTotalPts + 6) {
                     break;
@@ -1219,7 +1214,6 @@ const Runners = (function() {
         lifetimeStats.farmThrows++;
 
         if (config.farmFinishOresEnabled && config.farmFinishMode === "PORTAL") {
-            // Ждём только момент взрыва, проверяем этаж ДО появления следующего, потом дожидаемся остаток паузы
             let expWait = Math.max(80, Math.min(config.floorRespawnDelay, config.farmBombExplodeMs));
             sleep(expWait);
             let didHit = finishSurvivingOres();
@@ -1462,11 +1456,11 @@ const Engine = {
             if (!Engine.isGameForeground(false)) return toast("Откройте Idle Obelisk Miner!");
             if (Engine.isBatteryLow()) return toast("🔋 Заряд ≤ " + config.batteryMinPercent + "%! Подключите зарядку.");
             threads.start(function() {
-                Input.ensureRoot();
+                TouchHelper.ensureRoot();
                 state.lastFireSyncCheck = 0;
                 state.watchdogMissCount = 0;
                 Engine.setPaused(false);
-                toast(Input.isRootActive() ? "Запуск (⚡ Root)" : "Запуск");
+                toast(TouchHelper.isRootActive() ? "Запуск (⚡ Root)" : "Запуск");
             });
         } else {
             Engine.setPaused(true);
@@ -1490,7 +1484,7 @@ const Engine = {
             let gen = ++state.fireSyncGeneration;
             threads.start(function() {
                 try {
-                    Input.ensureRoot();
+                    TouchHelper.ensureRoot();
                     if (gen !== state.fireSyncGeneration || !Engine.isGameForeground(false)) return;
                     if (newMode === "EVENT") return toast("Режим: 🎄 Ивент");
                     let wanted = (newMode === "CHARGE") ? "ALL" : "SLOW";
@@ -1505,7 +1499,7 @@ const Engine = {
     },
     exitApp: function() {
         Storage.saveLifetime();
-        Input.release();
+        TouchHelper.release();
         Screen.close();
         Hud.close();
         exit();
@@ -1625,7 +1619,7 @@ const Menus = (function() {
         { cat: "SCREEN", kw: "рут root быстрые клики rootautomator", label: () => "⚡ Быстрые Root-клики: " + (config.useRootClicks ? "ВКЛ" : "ВЫКЛ"),
           action: () => {
               toggleKey("useRootClicks");
-              if (config.useRootClicks) { Input.resetTry(); Input.ensureRoot(); }
+              if (config.useRootClicks) { TouchHelper.resetTry(); TouchHelper.ensureRoot(); }
           } },
         { cat: "SCREEN", kw: "шторка олед затемнение oled", label: () => "🌑 OLED-шторка: " + (config.oledCurtainEnabled ? "ВКЛ (" + config.oledCurtainOpacity + "%)" : "ВЫКЛ"),
           action: () => { toggleKey("oledCurtainEnabled"); Hud.updateCurtainBtn(); } },
