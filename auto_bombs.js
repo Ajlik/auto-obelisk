@@ -1,4 +1,4 @@
-// авто бомбы v 2.6.4 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.6.5 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.6.4";
+const APP_VERSION = "v 2.6.5";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -48,13 +48,13 @@ const DEFAULT_SETTINGS = {
     shotsPerBomb: 1,
     floorRespawnDelay: 400,
     farmSwitchDelayMs: 40,
-    clickDelay: 20,
+    clickDelay: 110,
     farmFinishOresEnabled: true,
     farmFinishMode: "PORTAL",         // "PORTAL" | "FIXED"
     farmFinishFixedTaps: 6,
-    farmFinishMaxSec: 3,              // v 2.6.4: компактный лимит 3 сек
+    farmFinishMaxSec: 3,
     farmFinishTapDelayMs: 50,
-    farmFinishBurstTaps: 1,           // v 2.6.4: по 1 точному удару до перепроверки
+    farmFinishBurstTaps: 1,
     autoFarmMinutes: 15,
     autoChargeCycles: 1,
     autoFreebiesEnabled: true,
@@ -136,33 +136,42 @@ const Storage = (function() {
     function starterProfiles() {
         return [
             {
-                id: "prof_cap", name: "🔋 Разгон капа", mode: "AUTO",
+                id: "prof_cap", name: "🔋 Разгон капа", mode: "AUTO", migrated265: true,
                 settings: cloneSettings({ cherryTarget: "BATTERY", autoFarmMinutes: 15, oledCurtainOpacity: 92 })
             },
             {
-                id: "prof_gems", name: "💎 Фарм гемов", mode: "AUTO",
+                id: "prof_gems", name: "💎 Фарм гемов", mode: "AUTO", migrated265: true,
                 settings: cloneSettings({ cherryTarget: "GEM", autoFarmMinutes: 10, oledCurtainEnabled: false })
             },
             {
-                id: "prof_event", name: "🎄 Фарм Ивента", mode: "EVENT",
+                id: "prof_event", name: "🎄 Фарм Ивента", mode: "EVENT", migrated265: true,
                 settings: cloneSettings({ eventHybridBombMinutes: 15, oledCurtainOpacity: 92 })
             },
             {
-                id: "prof_night", name: "🌙 Ночной OLED", mode: "AUTO",
+                id: "prof_night", name: "🌙 Ночной OLED", mode: "AUTO", migrated265: true,
                 settings: cloneSettings({ oledCurtainOpacity: 100, sleepTimerMinutes: 240 })
             }
         ];
     }
 
     let profiles = db.get("profiles", null);
+    let needSave = false;
     if (!profiles || !profiles.length) {
         profiles = starterProfiles();
-        db.put("profiles", profiles);
+        needSave = true;
     }
     for (let i = 0; i < profiles.length; i++) {
         profiles[i].settings = cloneSettings(profiles[i].settings);
-        if (!profiles[i].mode) profiles[i].mode = "AUTO";
+        if (!profiles[i].mode) { profiles[i].mode = "AUTO"; needSave = true; }
+        // Одноразовая миграция старых профилей на точный 1 удар и лимит 3 сек
+        if (!profiles[i].migrated265) {
+            profiles[i].settings.farmFinishBurstTaps = 1;
+            profiles[i].settings.farmFinishMaxSec = 3;
+            profiles[i].migrated265 = true;
+            needSave = true;
+        }
     }
+    if (needSave) db.put("profiles", profiles);
 
     let activeId = db.get("activeProfileId", profiles[0].id);
 
@@ -612,7 +621,6 @@ const Vision = (function() {
         return b >= 235 && g <= 105 && (b - r) >= 25;
     }
 
-    // v 2.6.4: точная фиксация целей (радиус 220px) + общее число точек для отлова смены этажа
     function analyzePortals(img) {
         if (!img) return { targets: [], totalPts: 0 };
         let targets = [];
@@ -624,7 +632,7 @@ const Vision = (function() {
                     let merged = false;
                     for (let i = 0; i < targets.length; i++) {
                         let dx = x - targets[i].x, dy = y - targets[i].y;
-                        if (dx * dx + dy * dy <= 48400) { // 220px
+                        if (dx * dx + dy * dy <= 48400) {
                             targets[i].hits++;
                             merged = true;
                             break;
@@ -641,18 +649,45 @@ const Vision = (function() {
         return { targets: valid, totalPts: totalPts };
     }
 
-    function countTotalPortalPts(img) {
+    // v 2.6.5: подсчёт фиолетовых точек ВНЕ известных координат этажа (для мгновенной поимки смены этажа!)
+    function countOutsidePortalPts(img, refTargets) {
         if (!img) return 0;
-        let totalPts = 0;
+        let maxR2 = 14400; // 120px радиус вокруг каждой известной точки
+        let outside = 0;
         for (let y = 620; y <= 2040; y += 16) {
             for (let x = 240; x <= 1200; x += 16) {
-                if (isPurplePortalPixel(images.pixel(img, x, y))) totalPts++;
+                if (isPurplePortalPixel(images.pixel(img, x, y))) {
+                    let near = false;
+                    for (let i = 0; i < refTargets.length; i++) {
+                        let dx = x - refTargets[i].x, dy = y - refTargets[i].y;
+                        if (dx * dx + dy * dy <= maxR2) {
+                            near = true;
+                            break;
+                        }
+                    }
+                    if (!near) outside++;
+                }
             }
         }
-        return totalPts;
+        return outside;
     }
 
-    // Уменьшенный квадрат (±55 px), чтобы новые камни соседних точек не цеплялись
+    function filterTargetsNear(targets, refTargets, maxDistPx) {
+        let maxR2 = maxDistPx * maxDistPx;
+        let out = [];
+        for (let i = 0; i < targets.length; i++) {
+            let t = targets[i];
+            for (let j = 0; j < refTargets.length; j++) {
+                let dx = t.x - refTargets[j].x, dy = t.y - refTargets[j].y;
+                if (dx * dx + dy * dy <= maxR2) {
+                    out.push(t);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
     function isOreTargetAlive(img, cx, cy) {
         if (!img) return false;
         let x1 = Math.max(200, cx - 55), x2 = Math.min(1240, cx + 55);
@@ -827,7 +862,8 @@ const Vision = (function() {
         isBombTabOpen: isBombTabOpen,
         detectFireMode: detectFireMode,
         analyzePortals: analyzePortals,
-        countTotalPortalPts: countTotalPortalPts,
+        countOutsidePortalPts: countOutsidePortalPts,
+        filterTargetsNear: filterTargetsNear,
         isOreTargetAlive: isOreTargetAlive,
         isEventOpen: isEventOpen,
         isEventFightOpen: isEventFightOpen,
@@ -1028,8 +1064,8 @@ const Runners = (function() {
         return true;
     }
 
-    // v 2.6.4: защита от окна жука, точные удары и мгновенный стоп при появлении нового этажа
-    function finishSurvivingOres() {
+    // v 2.6.5: сверка с preTargets до броска (не добивает новый уже сменившийся этаж!) + стоп при появлении новых точек
+    function finishSurvivingOres(preTargets) {
         if (!config.farmFinishOresEnabled || state.isPaused) return;
 
         if (config.farmFinishMode === "FIXED") {
@@ -1057,7 +1093,17 @@ const Runners = (function() {
             let targets = info.targets;
             if (!targets.length) return;
 
-            let prevTotalPts = info.totalPts;
+            // Если до броска уже были порталы Войд-дрона — убедимся, что после взрыва на экране остался ИМЕННО тот же этаж
+            if (preTargets && preTargets.length > 0) {
+                let matched = Vision.filterTargetsNear(targets, preTargets, 120);
+                let outsideNew = Vision.countOutsidePortalPts(img0, preTargets);
+                // Если старые точки не совпали или появились новые точки — этаж уже сменился бомбами!
+                if (!matched.length || outsideNew >= 8) {
+                    return;
+                }
+                targets = matched;
+            }
+
             state.stats.farmFinished++;
             lifetimeStats.farmFinished++;
 
@@ -1076,16 +1122,15 @@ const Runners = (function() {
                 let img = rawCapture();
                 if (!img) break;
 
-                // Если случайно открылось окно жука (или другое окно) — сразу закрываем и выходим
                 if (!Vision.isBombTabOpen(img)) {
                     if (Vision.isLootbugOpen(img)) handleLootbugPopup(img);
                     break;
                 }
 
-                // Если общее число фиолетовых точек резко выросло — появился новый этаж, стоп!
-                let curTotalPts = Vision.countTotalPortalPts(img);
-                if (curTotalPts > prevTotalPts + 10) break;
-                prevTotalPts = curTotalPts;
+                // Если появились порталы в новых местах — появился следующий этаж, мгновенно выходим!
+                if (Vision.countOutsidePortalPts(img, targets) >= 6) {
+                    break;
+                }
 
                 let remaining = [];
                 for (let i = 0; i < targets.length; i++) {
@@ -1104,6 +1149,9 @@ const Runners = (function() {
         }
         state.justResumedAt = 0;
 
+        let preTargets = null;
+        let needPrePortalScan = (config.farmFinishOresEnabled && config.farmFinishMode === "PORTAL");
+
         if (Date.now() - state.lastFireSyncCheck > 8000) {
             let img = Screen.captureClean();
             let wasBombOpen = Vision.isBombTabOpen(img);
@@ -1114,8 +1162,22 @@ const Runners = (function() {
                 state.lastFireSyncCheck = Date.now();
             } else {
                 ensureFireMode("SLOW", false);
+                if (needPrePortalScan) freshImg = Screen.captureClean();
             }
             checkFreebies(freshImg);
+            if (needPrePortalScan && freshImg && Vision.isBombTabOpen(freshImg)) {
+                preTargets = Vision.analyzePortals(freshImg).targets;
+            }
+        } else if (needPrePortalScan) {
+            let preImg = Screen.captureClean();
+            if (preImg) {
+                if (!Vision.isBombTabOpen(preImg)) {
+                    if (Vision.isLootbugOpen(preImg)) handleLootbugPopup(preImg);
+                    else checkWatchdog(preImg);
+                    return;
+                }
+                preTargets = Vision.analyzePortals(preImg).targets;
+            }
         }
         if (state.isPaused) return;
 
@@ -1132,7 +1194,7 @@ const Runners = (function() {
         lifetimeStats.farmThrows++;
         sleep(config.floorRespawnDelay + random(0, 40));
 
-        finishSurvivingOres();
+        finishSurvivingOres(preTargets);
     }
 
     function runChargeCycle() {
@@ -1645,7 +1707,7 @@ const Menus = (function() {
                 if (cn && cn.trim()) {
                     Storage.getProfiles().push({
                         id: "prof_" + Date.now(), name: cn.trim(), mode: prof.mode,
-                        settings: Storage.cloneSettings(prof.settings)
+                        migrated265: true, settings: Storage.cloneSettings(prof.settings)
                     });
                     Storage.saveProfiles();
                 }
@@ -1680,7 +1742,7 @@ const Menus = (function() {
             else if (c === iCreate) {
                 let n = dialogs.rawInput(bc + " › Новый профиль", "⭐ Мой профиль");
                 if (n && n.trim()) {
-                    let np = { id: "prof_" + Date.now(), name: n.trim(), mode: state.currentMode, settings: Storage.cloneSettings(config) };
+                    let np = { id: "prof_" + Date.now(), name: n.trim(), mode: state.currentMode, migrated265: true, settings: Storage.cloneSettings(config) };
                     list.push(np);
                     activateProfile(np);
                 }
