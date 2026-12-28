@@ -32,8 +32,8 @@ const COORDS = {
 const CLICK_DELAY = 110;
 const FLOOR_RESPAWN_DELAY = 400;
 
-let isPaused = false;
-let currentMode = "FARM"; // "FARM" или "CHALLENGE"
+let isPaused = true;        // Скрипт запускается сразу на паузе
+let currentMode = "FARM";   // "FARM" или "CHALLENGE"
 
 let savedBrightness = device.getBrightness();
 let savedBrightnessMode = device.getBrightnessMode();
@@ -50,19 +50,19 @@ function restoreScreen() {
     device.setBrightnessMode(savedBrightnessMode);
 }
 
-dimScreen();
-
-// Перетаскиваемое плавающее меню управления
+// Перетаскиваемое плавающее меню управления (изначально на паузе)
 let window = floaty.window(
     <vertical bg="#CC1E1E1E" padding="6dp">
         <text id="dragHandle" text="⠿ Перетащить" textSize="10sp" textColor="#BDBDBD" gravity="center" w="95dp" h="22dp" marginBottom="4dp"/>
-        <button id="btnToggle" text="⏸ Пауза" textSize="11sp" textColor="#FFFFFF" bg="#2E7D32" w="95dp" h="34dp" marginBottom="4dp"/>
+        <button id="btnToggle" text="▶ Старт" textSize="11sp" textColor="#FFFFFF" bg="#EF6C00" w="95dp" h="34dp" marginBottom="4dp"/>
         <button id="btnMode" text="💣 Фарм" textSize="11sp" textColor="#FFFFFF" bg="#1565C0" w="95dp" h="34dp" marginBottom="4dp"/>
         <button id="btnExit" text="✖ Выход" textSize="11sp" textColor="#FFFFFF" bg="#C62828" w="95dp" h="34dp"/>
     </vertical>
 );
 
 window.setPosition(20, 420);
+
+toast("Меню готово (на паузе). Нажмите Старт в игре.");
 
 // Логика перетаскивания окна за верхнюю панель
 let x = 0, y = 0;
@@ -158,12 +158,10 @@ function dropGemAndInfinity() {
 
 function useMagnetAndReturn() {
     if (isPaused || currentMode !== "CHALLENGE") return;
-    // Нажимаем на мороженое (открываем инвентарь)
     safeClick(COORDS.tabItems);
     sleep(250);
     if (isPaused || currentMode !== "CHALLENGE") return;
 
-    // Выбираем Charge Magnet и нажимаем Use
     safeClick(COORDS.chargeMagnet);
     sleep(150);
     for (let i = 0; i < MAGNET_CLICKS; i++) {
@@ -172,7 +170,6 @@ function useMagnetAndReturn() {
         sleep(130);
     }
 
-    // Возвращаемся во вкладку бомб
     safeClick(COORDS.tabBombs);
     sleep(250);
 }
