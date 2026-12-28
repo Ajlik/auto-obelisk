@@ -1,4 +1,4 @@
-// авто бомбы v 2.6 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.6.1 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.6";
+const APP_VERSION = "v 2.6.1";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -180,7 +180,8 @@ const Storage = (function() {
         lifetime[k] = (savedLife && typeof savedLife[k] === "number") ? savedLife[k] : 0;
     }
 
-    const defaultHudX = Math.max(0, Math.round((device.width - 384 * DENSITY) / 2));
+    const screenW = device.width || 1440;
+    const defaultHudX = Math.max(0, Math.round((screenW - 365 * DENSITY) / 2));
 
     return {
         getProfiles: () => profiles,
@@ -216,14 +217,14 @@ const Storage = (function() {
             this.saveLifetime();
         },
         getHudPos: function() {
-            return db.get("hudPos", { x: defaultHudX, y: 4 });
+            return db.get("hudPos_v261", { x: defaultHudX, y: 0 });
         },
         saveHudPos: function(x, y) {
-            db.put("hudPos", { x: Math.round(x), y: Math.round(y) });
+            db.put("hudPos_v261", { x: Math.round(x), y: Math.round(y) });
         },
         resetHudPos: function() {
-            let p = { x: defaultHudX, y: 4 };
-            db.put("hudPos", p);
+            let p = { x: defaultHudX, y: 0 };
+            db.put("hudPos_v261", p);
             return p;
         }
     };
@@ -337,7 +338,7 @@ const Screen = (function() {
 })();
 
 // ============================================================================
-// 4. ВЕРХНЯЯ ПАНЕЛЬ HUD С ВЫРЕЗОМ ПОД КАМЕРУ (Hud)
+// 4. ВЕРХНЯЯ ПАНЕЛЬ HUD С ВЫРЕЗОМ ПОД КАМЕРУ (Hud — floaty.rawWindow)
 // ============================================================================
 
 function formatDuration(secFloat) {
@@ -364,30 +365,31 @@ const Hud = (function() {
         view.setBackground(gd);
     }
 
-    let win = floaty.window(
-        <vertical id="rootBox" w="384dp">
-            <!-- Верхняя строка: два крыла слева и справа от фронтальной камеры -->
-            <horizontal id="topBar" w="384dp" gravity="center_vertical">
-                <horizontal id="leftWing" w="156dp" h="32dp" padding="3dp" gravity="center_vertical">
-                    <text id="dragHandle" text="⠿" textSize="13sp" textColor="#94A3B8" gravity="center" w="20dp" h="26dp"/>
-                    <button id="btnToggle" text="▶" textSize="11sp" textColor="#FFFFFF" gravity="center" w="34dp" h="26dp" padding="0dp" marginRight="3dp"/>
-                    <button id="btnMode" text="💣 Фарм" textSize="10sp" textColor="#FFFFFF" gravity="center" layout_weight="1" h="26dp" padding="0dp"/>
+    const hudWidthPx = Math.round(365 * DENSITY);
+
+    // Используем rawWindow + setSize(hudWidthPx, -2), чтобы панель НИКОГДА не обрезалась по ширине
+    let win = floaty.rawWindow(
+        <vertical id="rootBox" w="365dp">
+            <horizontal id="topBar" w="365dp" gravity="center_vertical">
+                <horizontal id="leftWing" w="152dp" h="28dp" padding="3dp" gravity="center_vertical">
+                    <text id="dragHandle" text="⠿" textSize="12sp" textColor="#94A3B8" gravity="center" w="18dp" h="22dp"/>
+                    <button id="btnToggle" text="▶" textSize="10sp" textColor="#FFFFFF" gravity="center" w="32dp" h="22dp" padding="0dp" marginRight="2dp"/>
+                    <button id="btnMode" text="💣 Фарм" textSize="9sp" textColor="#FFFFFF" gravity="center" layout_weight="1" h="22dp" padding="0dp"/>
                 </horizontal>
 
                 <!-- Прозрачный вырез ровно под фронтальную камеру -->
-                <view id="camGap" w="60dp" h="32dp"/>
+                <view id="camGap" w="64dp" h="28dp"/>
 
-                <horizontal id="rightWing" w="168dp" h="32dp" padding="3dp" gravity="center_vertical">
-                    <button id="btnCurtain" text="🌑" textSize="11sp" textColor="#FFFFFF" gravity="center" w="30dp" h="26dp" padding="0dp" marginRight="3dp"/>
-                    <button id="btnDrawer" text="📊" textSize="11sp" textColor="#FFFFFF" gravity="center" w="30dp" h="26dp" padding="0dp" marginRight="3dp"/>
-                    <button id="btnProfiles" text="🎛" textSize="11sp" textColor="#FFFFFF" gravity="center" w="30dp" h="26dp" padding="0dp" marginRight="3dp"/>
-                    <button id="btnSettings" text="⚙" textSize="11sp" textColor="#FFFFFF" gravity="center" w="30dp" h="26dp" padding="0dp" marginRight="3dp"/>
-                    <button id="btnExit" text="✖" textSize="10sp" textColor="#FECACA" gravity="center" w="30dp" h="26dp" padding="0dp"/>
+                <horizontal id="rightWing" w="149dp" h="28dp" padding="3dp" gravity="center_vertical">
+                    <button id="btnCurtain" text="🌑" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
+                    <button id="btnDrawer" text="📊" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
+                    <button id="btnProfiles" text="🎛" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
+                    <button id="btnSettings" text="⚙" textSize="10sp" textColor="#FFFFFF" gravity="center" w="27dp" h="22dp" padding="0dp" marginRight="2dp"/>
+                    <button id="btnExit" text="✖" textSize="10sp" textColor="#FECACA" gravity="center" w="27dp" h="22dp" padding="0dp"/>
                 </horizontal>
             </horizontal>
 
-            <!-- Выдвижная строка телеметрии (сворачивается под верхнюю панель) -->
-            <vertical id="drawerCard" w="384dp" padding="6dp" marginTop="3dp">
+            <vertical id="drawerCard" w="365dp" padding="5dp" marginTop="2dp">
                 <horizontal gravity="center_vertical" marginBottom="2dp">
                     <text id="txtStatusDot" text="● ПАУЗА" textSize="9sp" textColor="#F59E0B" marginRight="6dp"/>
                     <text id="txtProfile" text="📌 Профиль" textSize="9sp" textColor="#93C5FD" layout_weight="1" maxLines="1" ellipsize="end"/>
@@ -398,28 +400,29 @@ const Hud = (function() {
                     <text id="txtStats" text="💣0  ⚡0  🪲0  🎁0" textSize="9sp" textColor="#CBD5E1" layout_weight="1"/>
                     <text id="txtAutoInfo" text="Режим" textSize="9sp" textColor="#5EEAD4"/>
                 </horizontal>
-                <frame id="progressBg" w="372dp" h="4dp" marginTop="3dp">
+                <frame id="progressBg" w="355dp" h="4dp" marginTop="3dp">
                     <view id="progressFill" w="0dp" h="4dp"/>
                 </frame>
             </vertical>
         </vertical>
     );
 
+    win.setTouchable(true);
+    win.setSize(hudWidthPx, -2);
     let pos = Storage.getHudPos();
     win.setPosition(pos.x, pos.y);
 
     ui.run(() => {
-        setRoundedBg(win.leftWing, "#E60F172A", 11, "#334155");
-        setRoundedBg(win.rightWing, "#E60F172A", 11, "#334155");
-        setRoundedBg(win.drawerCard, "#E60F172A", 11, "#334155");
+        setRoundedBg(win.leftWing, "#E60F172A", 10, "#334155");
+        setRoundedBg(win.rightWing, "#E60F172A", 10, "#334155");
+        setRoundedBg(win.drawerCard, "#E60F172A", 10, "#334155");
         setRoundedBg(win.progressBg, "#334155", 2);
         setRoundedBg(win.progressFill, "#14B8A6", 2);
-        setRoundedBg(win.btnProfiles, "#475569", 8);
-        setRoundedBg(win.btnSettings, "#334155", 8);
-        setRoundedBg(win.btnExit, "#7F1D1D", 8, "#991B1B");
+        setRoundedBg(win.btnProfiles, "#475569", 7);
+        setRoundedBg(win.btnSettings, "#334155", 7);
+        setRoundedBg(win.btnExit, "#7F1D1D", 7, "#991B1B");
     });
 
-    // Перетаскивание верхней панели с сохранением позиции
     (function() {
         let sx = 0, sy = 0, wx = 0, wy = 0;
         win.dragHandle.setOnTouchListener((v, ev) => {
@@ -448,17 +451,17 @@ const Hud = (function() {
             state.isDrawerOpen = open;
             ui.run(() => {
                 win.drawerCard.setVisibility(open ? 0 : 8);
-                setRoundedBg(win.btnDrawer, open ? "#0284C7" : "#334155", 8);
+                setRoundedBg(win.btnDrawer, open ? "#0284C7" : "#334155", 7);
             });
         },
         updateCurtainBtn: function() {
             ui.run(() => {
                 if (config.oledCurtainEnabled) {
                     win.btnCurtain.setText("🌑");
-                    setRoundedBg(win.btnCurtain, "#312E81", 8, "#6366F1");
+                    setRoundedBg(win.btnCurtain, "#312E81", 7, "#6366F1");
                 } else {
                     win.btnCurtain.setText("☀");
-                    setRoundedBg(win.btnCurtain, "#334155", 8);
+                    setRoundedBg(win.btnCurtain, "#334155", 7);
                 }
             });
         },
@@ -472,7 +475,7 @@ const Hud = (function() {
                 };
                 let m = map[state.currentMode] || map.AUTO;
                 win.btnMode.setText(m.text);
-                setRoundedBg(win.btnMode, m.bg, 8);
+                setRoundedBg(win.btnMode, m.bg, 7);
             });
             this.updateTelemetry();
         },
@@ -482,12 +485,12 @@ const Hud = (function() {
                     win.txtStatusDot.setText("● ПАУЗА");
                     win.txtStatusDot.setTextColor(colors.parseColor("#F59E0B"));
                     win.btnToggle.setText("▶");
-                    setRoundedBg(win.btnToggle, "#D97706", 8);
+                    setRoundedBg(win.btnToggle, "#D97706", 7);
                 } else {
                     win.txtStatusDot.setText("● РАБОТА");
                     win.txtStatusDot.setTextColor(colors.parseColor("#10B981"));
                     win.btnToggle.setText("⏸");
-                    setRoundedBg(win.btnToggle, "#059669", 8);
+                    setRoundedBg(win.btnToggle, "#059669", 7);
                 }
             });
         },
@@ -545,7 +548,7 @@ const Hud = (function() {
                     setRoundedBg(win.progressFill, fillColor, 2);
                     lastFillColor = fillColor;
                 }
-                let maxW = win.progressBg.getWidth() || Math.round(372 * DENSITY);
+                let maxW = win.progressBg.getWidth() || Math.round(355 * DENSITY);
                 let targetW = Math.round(maxW * pct);
                 if (lastFillWidth !== targetW) {
                     let lp = win.progressFill.getLayoutParams();
@@ -1248,7 +1251,7 @@ const Runners = (function() {
 })();
 
 // ============================================================================
-// 7. ДВИЖОК (Engine) И УПРОЩЁННЫЕ НАСТРОЙКИ С ХЛЕБНЫМИ КРОШКАМИ (Menus)
+// 7. ДВИЖОК И НАСТРОЙКИ С ХЛЕБНЫМИ КРОШКАМИ (Engine & Menus)
 // ============================================================================
 
 const Engine = {
@@ -1357,7 +1360,6 @@ const Menus = (function() {
         Storage.syncActiveConfig();
     }
 
-    // Унифицированное описание всех настроек (используется и в страницах, и в Поиске)
     const ALL_SETTINGS = [
         // --- Фарм ---
         { cat: "FARM", kw: "кирка добивать руду", label: () => "⛏ Добивать руду киркой: " + (config.farmFinishOresEnabled ? "ВКЛ" : "ВЫКЛ"),
