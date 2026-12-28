@@ -1,4 +1,4 @@
-// авто бомбы v 2.4 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.4.1 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И ГЛОБАЛЬНОЕ СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.4";
+const APP_VERSION = "v 2.4.1";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -99,6 +99,7 @@ const state = {
     lastSeasonalToggleMs: 0,
     lastLifetimeSaveMs: Date.now(),
     fireSyncGeneration: 0,
+    justResumedAt: 0,
     stats: {
         activeMs: 0, farmThrows: 0, chargeCycles: 0,
         lootbugs: 0, freebies: 0, eventOres: 0, eventFlakes: 0
@@ -118,6 +119,12 @@ const Storage = (function() {
             out[k] = (src && src[k] !== undefined) ? src[k] : DEFAULT_SETTINGS[k];
         }
         return out;
+    }
+
+    function applyInPlace(target, src) {
+        for (let k in DEFAULT_SETTINGS) {
+            target[k] = (src && src[k] !== undefined) ? src[k] : DEFAULT_SETTINGS[k];
+        }
     }
 
     function starterProfiles() {
@@ -162,10 +169,11 @@ const Storage = (function() {
 
     let activeProfile = findProfile(activeId);
     activeId = activeProfile.id;
-    let config = cloneSettings(activeProfile.settings);
+    // Единый объект config, который всегда мутируется на месте
+    const config = cloneSettings(activeProfile.settings);
 
     let savedLife = db.get("lifetimeStats", {});
-    let lifetime = {};
+    const lifetime = {};
     for (let k in DEFAULT_LIFETIME) {
         lifetime[k] = (savedLife && typeof savedLife[k] === "number") ? savedLife[k] : 0;
     }
@@ -186,10 +194,14 @@ const Storage = (function() {
             activeProfile.settings = cloneSettings(config);
             this.saveProfiles();
         },
+        resetActiveConfig: function() {
+            applyInPlace(config, DEFAULT_SETTINGS);
+            this.syncActiveConfig();
+        },
         setActiveProfile: function(prof) {
             activeProfile = prof;
             activeId = prof.id;
-            config = cloneSettings(prof.settings);
+            applyInPlace(config, prof.settings);
             this.saveProfiles();
         },
         saveLifetime: function() {
@@ -202,8 +214,8 @@ const Storage = (function() {
     };
 })();
 
-let config = Storage.getConfig();
-let lifetimeStats = Storage.getLifetime();
+const config = Storage.getConfig();
+const lifetimeStats = Storage.getLifetime();
 state.currentMode = Storage.getActiveProfile().mode || "AUTO";
 
 // ============================================================================
@@ -272,7 +284,6 @@ const Screen = (function() {
             this.restore();
             try { curtain.close(); } catch (e) {}
         },
-        // Безопасный снимок со скрытием шторки на 160 мс (только если она реально включена)
         captureClean: function() {
             let unhide = (!state.isPaused && config.oledCurtainEnabled && tempHideDepth === 0);
             if (unhide) {
@@ -287,7 +298,6 @@ const Screen = (function() {
             }
             return img;
         },
-        // Держит шторку скрытой на время многошагового CV-действия
         withCurtainHidden: function(fn) {
             let shown = (!state.isPaused && config.oledCurtainEnabled);
             tempHideDepth++;
@@ -337,7 +347,7 @@ const Hud = (function() {
         <vertical id="rootBox" padding="8dp">
             <vertical id="panelExpanded" w="142dp">
                 <horizontal gravity="center_vertical" marginBottom="6dp">
-                    <text id="dragHandle" text="⠿ v 2.4" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
+                    <text id="dragHandle" text="⠿ v 2.4.1" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
                     <button id="btnCurtain" text="🌑" textSize="11sp" textColor="#FFFFFF" w="28dp" h="24dp" padding="0dp" marginRight="4dp"/>
                     <button id="btnCollapse" text="➖" textSize="10sp" textColor="#E2E8F0" w="28dp" h="24dp" padding="0dp"/>
                 </horizontal>
@@ -405,7 +415,6 @@ const Hud = (function() {
     attachDrag(win.dragHandle);
     attachDrag(win.pillDrag);
 
-    // Кэш UI для устранения лишних перерисовок
     let lastFillColor = "";
     let lastFillWidth = -1;
 
@@ -556,7 +565,8 @@ const Vision = (function() {
     }
 
     function isBombTabOpen(img) {
-        return !!img && isRed(images.pixel(img, 1025, 2655));
+        if (!img) return false;
+        return isRed(images.pixel(img, 1025, 2655)) || isRed(images.pixel(img, 1120, 2655));
     }
 
     function detectFireMode(img) {
@@ -568,12 +578,12 @@ const Vision = (function() {
                 let r = colors.red(c), g = colors.green(c), b = colors.blue(c);
                 if (r > 230 && g > 230 && b > 230) white++;
                 else if (g > 160 && r > 140 && b < 210) yGreen++;
-                else if ((g - r) > 15 && g < 160 && g > 35) dGreen++;
+                else if ((g - r) > 12 && g < 165 && g > 25) dGreen++;
             }
         }
         if (white > 25) return "NORMAL";
         if (yGreen > 55) return "ALL";
-        if (dGreen > 25) return "SLOW";
+        if (dGreen >= 12) return "SLOW";
         return "UNKNOWN";
     }
 
@@ -744,7 +754,10 @@ const Runners = (function() {
         if (!ignorePause && state.isPaused) return false;
         return Screen.withCurtainHidden(function(rawCapture) {
             let img = rawCapture();
-            if (!img) return false;
+            if (!img) {
+                state.lastFireSyncCheck = Date.now() - 4000;
+                return false;
+            }
             if (!Vision.isBombTabOpen(img)) {
                 if (!safeClick(COORDS.tabBombs, ignorePause)) return false;
                 sleep(250);
@@ -758,8 +771,9 @@ const Runners = (function() {
                 if (!safeClick(COORDS.fireModeToggle, ignorePause)) return false;
                 sleep(180);
                 img = rawCapture();
-                if (!img) return false;
+                if (!img) break;
             }
+            state.lastFireSyncCheck = Date.now() - 4000; // Пауза 4 сек перед повтором, если не распозналось
             return false;
         });
     }
@@ -906,11 +920,21 @@ const Runners = (function() {
     }
 
     function runFarmStep() {
-        // Раз в 8 секунд одним снимком проверяем Watchdog, Fire Mode и Freebies
+        // Небольшая пауза стабилизации сразу после нажатия Старт
+        if (state.justResumedAt && (Date.now() - state.justResumedAt < 180)) {
+            sleep(180);
+        }
+        state.justResumedAt = 0;
+
+        // Раз в 8 секунд одним снимком проверяем Watchdog, режим огня и Freebies
         if (Date.now() - state.lastFireSyncCheck > 8000) {
             let img = Screen.captureClean();
             if (!checkWatchdog(img)) return;
-            ensureFireMode("SLOW", false);
+            if (Vision.detectFireMode(img) === "SLOW") {
+                state.lastFireSyncCheck = Date.now();
+            } else {
+                ensureFireMode("SLOW", false);
+            }
             checkFreebies(img);
         }
         if (state.isPaused) return;
@@ -1010,7 +1034,6 @@ const Runners = (function() {
     }
 
     function runEventStep() {
-        // При включённой шторке не моргаем чаще 1.5 сек, если не включён режим свайпа
         if (config.oledCurtainEnabled && config.eventOreSwipeMode && config.eventCollectOres) {
             if (!Engine.isGameForeground(true)) return;
             swipe(360, 850, 360, 2255, 500);
@@ -1075,7 +1098,6 @@ const Runners = (function() {
             }
         }
 
-        // Проверяем Freebies этим же снимком, без лишнего захвата экрана
         checkFreebies(img);
         Hud.updateTelemetry();
 
@@ -1114,7 +1136,7 @@ const Engine = {
             if (currentPackage() === GAME_PACKAGE) return true;
         }
         if (autoPause && !state.isPaused) {
-            this.setPaused(true);
+            Engine.setPaused(true);
             toast("Игра не активна — автопауза");
         }
         return false;
@@ -1131,6 +1153,7 @@ const Engine = {
             Storage.saveLifetime();
             Screen.restore();
         } else {
+            state.justResumedAt = Date.now();
             Screen.dim();
         }
         Hud.setPausedUI(paused);
@@ -1139,14 +1162,14 @@ const Engine = {
     },
     toggleRun: function() {
         if (state.isPaused) {
-            if (!this.isGameForeground(false)) return toast("Откройте Idle Obelisk Miner!");
-            if (this.isBatteryLow()) return toast("🔋 Заряд ≤ " + config.batteryMinPercent + "%! Подключите зарядку.");
+            if (!Engine.isGameForeground(false)) return toast("Откройте Idle Obelisk Miner!");
+            if (Engine.isBatteryLow()) return toast("🔋 Заряд ≤ " + config.batteryMinPercent + "%! Подключите зарядку.");
             state.lastFireSyncCheck = 0;
             state.watchdogMissCount = 0;
-            this.setPaused(false);
+            Engine.setPaused(false);
             toast("Запуск");
         } else {
-            this.setPaused(true);
+            Engine.setPaused(true);
             toast("Пауза");
         }
     },
@@ -1159,12 +1182,13 @@ const Engine = {
         state.eventElapsedMs = 0;
         state.eventChargeDone = 0;
         state.watchdogMissCount = 0;
+        state.lastFireSyncCheck = 0;
         Hud.updateModeBtn();
 
         if (syncFire) {
             let gen = ++state.fireSyncGeneration;
-            threads.start(() => {
-                if (gen !== state.fireSyncGeneration || !this.isGameForeground(false)) return;
+            threads.start(function() {
+                if (gen !== state.fireSyncGeneration || !Engine.isGameForeground(false)) return;
                 if (newMode === "EVENT") return toast("Режим: 🎄 Ивент");
                 let wanted = (newMode === "CHARGE") ? "ALL" : "SLOW";
                 if (Runners.ensureFireMode(wanted, true)) {
@@ -1214,7 +1238,6 @@ const Menus = (function() {
 
     function activateProfile(prof) {
         Storage.setActiveProfile(prof);
-        config = Storage.getConfig();
         state.sleepElapsedMs = 0;
         Hud.updateCurtainBtn();
         Engine.switchMode(prof.mode || "AUTO", true);
@@ -1447,8 +1470,7 @@ const Menus = (function() {
                         Storage.resetLifetime();
                         toast("Очищено");
                     } else if (s === 3 && dialogs.confirm("Сбросить настройки профиля «" + Storage.getActiveProfile().name + "»?")) {
-                        config = Storage.cloneSettings({});
-                        Storage.syncActiveConfig();
+                        Storage.resetActiveConfig();
                         Hud.updateCurtainBtn();
                         Hud.updateTelemetry();
                         toast("Сброшено");
