@@ -1,4 +1,4 @@
-// авто бомбы v 2.6.7 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.6.8 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.6.7";
+const APP_VERSION = "v 2.6.8";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -49,15 +49,9 @@ const DEFAULT_SETTINGS = {
     floorRespawnDelay: 400,
     farmSwitchDelayMs: 40,
     clickDelay: 110,
-    farmFinishOresEnabled: true,
-    farmFinishMode: "PORTAL",         // "PORTAL" | "FIXED"
-    farmFinishFixedTaps: 6,
-    farmFinishMaxSec: 3,
-    farmFinishMaxTaps: 5,
-    farmFinishTapDelayMs: 45,
-    farmFinishBurstTaps: 1,
-    farmBombExplodeMs: 160,
-    useRootClicks: true,
+    farmFinishOresEnabled: true,      // Добивать руду киркой (фикс. удары)
+    farmFinishFixedTaps: 6,           // Сколько ударов делать в центр после бомб
+    farmFinishTapDelayMs: 45,         // Пауза между ударами кирки (мс)
     autoFarmMinutes: 15,
     autoChargeCycles: 1,
     autoFreebiesEnabled: true,
@@ -139,19 +133,19 @@ const Storage = (function() {
     function starterProfiles() {
         return [
             {
-                id: "prof_cap", name: "🔋 Разгон капа", mode: "AUTO", migrated265: true, migrated266: true,
+                id: "prof_cap", name: "🔋 Разгон капа", mode: "AUTO",
                 settings: cloneSettings({ cherryTarget: "BATTERY", autoFarmMinutes: 15, oledCurtainOpacity: 92 })
             },
             {
-                id: "prof_gems", name: "💎 Фарм гемов", mode: "AUTO", migrated265: true, migrated266: true,
+                id: "prof_gems", name: "💎 Фарм гемов", mode: "AUTO",
                 settings: cloneSettings({ cherryTarget: "GEM", autoFarmMinutes: 10, oledCurtainEnabled: false })
             },
             {
-                id: "prof_event", name: "🎄 Фарм Ивента", mode: "EVENT", migrated265: true, migrated266: true,
+                id: "prof_event", name: "🎄 Фарм Ивента", mode: "EVENT",
                 settings: cloneSettings({ eventHybridBombMinutes: 15, oledCurtainOpacity: 92 })
             },
             {
-                id: "prof_night", name: "🌙 Ночной OLED", mode: "AUTO", migrated265: true, migrated266: true,
+                id: "prof_night", name: "🌙 Ночной OLED", mode: "AUTO",
                 settings: cloneSettings({ oledCurtainOpacity: 100, sleepTimerMinutes: 240 })
             }
         ];
@@ -166,15 +160,6 @@ const Storage = (function() {
     for (let i = 0; i < profiles.length; i++) {
         profiles[i].settings = cloneSettings(profiles[i].settings);
         if (!profiles[i].mode) { profiles[i].mode = "AUTO"; needSave = true; }
-        if (!profiles[i].migrated266) {
-            profiles[i].settings.farmFinishBurstTaps = 1;
-            profiles[i].settings.farmFinishMaxSec = 3;
-            profiles[i].settings.farmFinishMaxTaps = 5;
-            profiles[i].settings.farmBombExplodeMs = 160;
-            profiles[i].migrated265 = true;
-            profiles[i].migrated266 = true;
-            needSave = true;
-        }
     }
     if (needSave) db.put("profiles", profiles);
 
@@ -250,59 +235,6 @@ const Storage = (function() {
 const config = Storage.getConfig();
 const lifetimeStats = Storage.getLifetime();
 state.currentMode = Storage.getActiveProfile().mode || "AUTO";
-
-// ============================================================================
-// 2.5. МОДУЛЬ ВВОДА: БЫСТРЫЙ ROOTAUTOMATOR + ЗАПАСНОЙ CLICK (TouchHelper)
-// ============================================================================
-
-const TouchHelper = (function() {
-    let ra = null;
-    let rootTried = false;
-
-    function initRoot() {
-        if (ra) return true;
-        if (rootTried) return false;
-        rootTried = true;
-        try {
-            ra = new RootAutomator();
-            return true;
-        } catch (e) {
-            ra = null;
-            return false;
-        }
-    }
-
-    return {
-        ensureRoot: function() {
-            if (!config.useRootClicks) return false;
-            return initRoot();
-        },
-        isRootActive: function() {
-            return !!(config.useRootClicks && ra);
-        },
-        tap: function(x, y) {
-            let rx = Math.round(x), ry = Math.round(y);
-            if (config.useRootClicks && (ra || initRoot())) {
-                try {
-                    ra.tap(rx, ry);
-                    return;
-                } catch (e) {
-                    ra = null;
-                }
-            }
-            click(rx, ry);
-        },
-        resetTry: function() {
-            rootTried = false;
-        },
-        release: function() {
-            if (ra) {
-                try { ra.exit(); } catch (e) {}
-                ra = null;
-            }
-        }
-    };
-})();
 
 // ============================================================================
 // 3. ЭКРАН, ЯРКОСТЬ И OLED-ШТОРКА (Screen)
@@ -674,75 +606,6 @@ const Vision = (function() {
         return "UNKNOWN";
     }
 
-    function isPurplePortalPixel(c) {
-        let r = colors.red(c), g = colors.green(c), b = colors.blue(c);
-        return b >= 235 && g <= 105 && (b - r) >= 25;
-    }
-
-    function analyzePortals(img) {
-        if (!img) return { targets: [], totalPts: 0 };
-        let targets = [];
-        let totalPts = 0;
-        for (let y = 620; y <= 2040; y += 16) {
-            for (let x = 240; x <= 1200; x += 16) {
-                if (isPurplePortalPixel(images.pixel(img, x, y))) {
-                    totalPts++;
-                    let merged = false;
-                    for (let i = 0; i < targets.length; i++) {
-                        let dx = x - targets[i].x, dy = y - targets[i].y;
-                        if (dx * dx + dy * dy <= 25600) {
-                            targets[i].hits++;
-                            merged = true;
-                            break;
-                        }
-                    }
-                    if (!merged) targets.push({ x: x, y: y, hits: 1 });
-                }
-            }
-        }
-        let valid = [];
-        for (let i = 0; i < targets.length; i++) {
-            if (targets[i].hits >= 2) valid.push(targets[i]);
-        }
-        return { targets: valid, totalPts: totalPts };
-    }
-
-    function scanPortalChanges(img, refTargets, radiusPx) {
-        if (!img) return { totalPts: 0, outsidePts: 0 };
-        let maxR2 = radiusPx * radiusPx;
-        let totalPts = 0, outsidePts = 0;
-        for (let y = 620; y <= 2040; y += 16) {
-            for (let x = 240; x <= 1200; x += 16) {
-                if (isPurplePortalPixel(images.pixel(img, x, y))) {
-                    totalPts++;
-                    let near = false;
-                    for (let i = 0; i < refTargets.length; i++) {
-                        let dx = x - refTargets[i].x, dy = y - refTargets[i].y;
-                        if (dx * dx + dy * dy <= maxR2) {
-                            near = true;
-                            break;
-                        }
-                    }
-                    if (!near) outsidePts++;
-                }
-            }
-        }
-        return { totalPts: totalPts, outsidePts: outsidePts };
-    }
-
-    function isOreTargetAlive(img, cx, cy) {
-        if (!img) return false;
-        let x1 = Math.max(200, cx - 40), x2 = Math.min(1240, cx + 40);
-        let y1 = Math.max(580, cy - 40), y2 = Math.min(2080, cy + 40);
-        let hits = 0;
-        for (let y = y1; y <= y2; y += 16) {
-            for (let x = x1; x <= x2; x += 16) {
-                if (isPurplePortalPixel(images.pixel(img, x, y)) && ++hits >= 2) return true;
-            }
-        }
-        return false;
-    }
-
     function isEventOpen(img) {
         if (!img) return false;
         if (!isWhite(images.pixel(img, COORDS.eventCloseX.x, COORDS.eventCloseX.y)) ||
@@ -903,9 +766,6 @@ const Vision = (function() {
     return {
         isBombTabOpen: isBombTabOpen,
         detectFireMode: detectFireMode,
-        analyzePortals: analyzePortals,
-        scanPortalChanges: scanPortalChanges,
-        isOreTargetAlive: isOreTargetAlive,
         isEventOpen: isEventOpen,
         isEventFightOpen: isEventFightOpen,
         isEventSeasonalExpanded: isEventSeasonalExpanded,
@@ -928,7 +788,7 @@ const Runners = (function() {
     function safeClick(pt, ignorePause) {
         if (!ignorePause && state.isPaused) return false;
         if (!Engine.isGameForeground(!ignorePause)) return false;
-        TouchHelper.tap(pt.x + random(-4, 4), pt.y + random(-4, 4));
+        click(pt.x + random(-4, 4), pt.y + random(-4, 4));
         return true;
     }
 
@@ -1030,7 +890,7 @@ const Runners = (function() {
 
         state.lastLootbugCheck = Date.now();
         if (!Engine.isGameForeground(true)) return;
-        TouchHelper.tap(COORDS.lootbugSpot.x + random(-8, 8), COORDS.lootbugSpot.y + random(-8, 8));
+        click(COORDS.lootbugSpot.x + random(-8, 8), COORDS.lootbugSpot.y + random(-8, 8));
         sleep(320);
         handleLootbugPopup();
     }
@@ -1105,79 +965,17 @@ const Runners = (function() {
         return true;
     }
 
-    function finishSurvivingOres() {
-        if (!config.farmFinishOresEnabled || state.isPaused) return false;
-
-        if (config.farmFinishMode === "FIXED") {
-            let taps = Math.max(1, config.farmFinishFixedTaps);
-            for (let k = 0; k < taps && !state.isPaused; k++) {
-                if (!Engine.isGameForeground(true)) return false;
-                TouchHelper.tap(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25));
-                sleep(config.farmFinishTapDelayMs + random(0, 12));
-            }
-            state.stats.farmFinished++;
-            lifetimeStats.farmFinished++;
-            return true;
+    // Простое и стабильное добивание киркой фиксированным числом ударов (без порталов и миганий шторки)
+    function finishOresFixed() {
+        if (!config.farmFinishOresEnabled || state.isPaused) return;
+        let taps = Math.max(1, config.farmFinishFixedTaps);
+        for (let k = 0; k < taps && !state.isPaused; k++) {
+            if (!Engine.isGameForeground(true)) return;
+            click(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25));
+            sleep(config.farmFinishTapDelayMs + random(0, 12));
         }
-
-        let didFinish = false;
-        Screen.withCurtainHidden(function(rawCapture) {
-            let img0 = rawCapture();
-            if (!img0) return;
-
-            if (!Vision.isBombTabOpen(img0)) {
-                if (Vision.isLootbugOpen(img0)) handleLootbugPopup(img0);
-                return;
-            }
-
-            let info = Vision.analyzePortals(img0);
-            let targets = info.targets;
-            if (!targets.length) return;
-
-            let prevTotalPts = info.totalPts;
-            state.stats.farmFinished++;
-            lifetimeStats.farmFinished++;
-            didFinish = true;
-
-            let startMs = Date.now();
-            let maxMs = Math.max(1, config.farmFinishMaxSec) * 1000;
-            let burst = Math.max(1, config.farmFinishBurstTaps);
-            let maxTaps = Math.max(1, config.farmFinishMaxTaps);
-            let tapsDone = 0;
-
-            while (!state.isPaused && targets.length > 0 && tapsDone < maxTaps && (Date.now() - startMs < maxMs)) {
-                for (let k = 0; k < burst && tapsDone < maxTaps && !state.isPaused; k++) {
-                    if (!Engine.isGameForeground(true)) return;
-                    TouchHelper.tap(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25));
-                    tapsDone++;
-                    sleep(config.farmFinishTapDelayMs + random(0, 10));
-                }
-
-                sleep(85);
-                let img = rawCapture();
-                if (!img) break;
-
-                if (!Vision.isBombTabOpen(img)) {
-                    if (Vision.isLootbugOpen(img)) handleLootbugPopup(img);
-                    break;
-                }
-
-                let scan = Vision.scanPortalChanges(img, targets, 65);
-                if (scan.outsidePts >= 4 || scan.totalPts > prevTotalPts + 6) {
-                    break;
-                }
-                prevTotalPts = scan.totalPts;
-
-                let remaining = [];
-                for (let i = 0; i < targets.length; i++) {
-                    if (Vision.isOreTargetAlive(img, targets[i].x, targets[i].y)) {
-                        remaining.push(targets[i]);
-                    }
-                }
-                targets = remaining;
-            }
-        });
-        return didFinish;
+        state.stats.farmFinished++;
+        lifetimeStats.farmFinished++;
     }
 
     function runFarmStep() {
@@ -1213,15 +1011,14 @@ const Runners = (function() {
         state.stats.farmThrows++;
         lifetimeStats.farmThrows++;
 
-        if (config.farmFinishOresEnabled && config.farmFinishMode === "PORTAL") {
-            let expWait = Math.max(80, Math.min(config.floorRespawnDelay, config.farmBombExplodeMs));
-            sleep(expWait);
-            let didHit = finishSurvivingOres();
-            let restWait = didHit ? 140 : Math.max(0, config.floorRespawnDelay - expWait);
-            if (restWait > 0) sleep(restWait + random(0, 30));
+        if (config.farmFinishOresEnabled) {
+            let preTapWait = Math.min(config.floorRespawnDelay, 180);
+            if (preTapWait > 0) sleep(preTapWait);
+            finishOresFixed();
+            let restWait = Math.max(80, config.floorRespawnDelay - 240);
+            sleep(restWait + random(0, 30));
         } else {
             sleep(config.floorRespawnDelay + random(0, 40));
-            finishSurvivingOres();
         }
     }
 
@@ -1455,13 +1252,10 @@ const Engine = {
         if (state.isPaused) {
             if (!Engine.isGameForeground(false)) return toast("Откройте Idle Obelisk Miner!");
             if (Engine.isBatteryLow()) return toast("🔋 Заряд ≤ " + config.batteryMinPercent + "%! Подключите зарядку.");
-            threads.start(function() {
-                TouchHelper.ensureRoot();
-                state.lastFireSyncCheck = 0;
-                state.watchdogMissCount = 0;
-                Engine.setPaused(false);
-                toast(TouchHelper.isRootActive() ? "Запуск (⚡ Root)" : "Запуск");
-            });
+            state.lastFireSyncCheck = 0;
+            state.watchdogMissCount = 0;
+            Engine.setPaused(false);
+            toast("Запуск");
         } else {
             Engine.setPaused(true);
             toast("Пауза");
@@ -1484,7 +1278,6 @@ const Engine = {
             let gen = ++state.fireSyncGeneration;
             threads.start(function() {
                 try {
-                    TouchHelper.ensureRoot();
                     if (gen !== state.fireSyncGeneration || !Engine.isGameForeground(false)) return;
                     if (newMode === "EVENT") return toast("Режим: 🎄 Ивент");
                     let wanted = (newMode === "CHARGE") ? "ALL" : "SLOW";
@@ -1499,7 +1292,6 @@ const Engine = {
     },
     exitApp: function() {
         Storage.saveLifetime();
-        TouchHelper.release();
         Screen.close();
         Hud.close();
         exit();
@@ -1533,30 +1325,14 @@ const Menus = (function() {
         // --- Фарм ---
         { cat: "FARM", kw: "задержка переключение трансмут изобилие бомб", label: () => "⚡ Задержка между бомбами: " + config.farmSwitchDelayMs + " мс",
           action: (bc) => promptInt(bc, "Задержка между Transmuter и Plenty (мс, 15–200)", "farmSwitchDelayMs", 15, 200) },
-        { cat: "FARM", kw: "пауза этажа возрождение", label: () => "⏱ Пауза этажа (общая): " + config.floorRespawnDelay + " мс",
+        { cat: "FARM", kw: "пауза этажа возрождение", label: () => "⏱ Пауза этажа: " + config.floorRespawnDelay + " мс",
           action: (bc) => promptInt(bc, "Пауза этажа (мс)", "floorRespawnDelay", 0) },
         { cat: "FARM", kw: "кирка добивать руду", label: () => "⛏ Добивать руду киркой: " + (config.farmFinishOresEnabled ? "ВКЛ" : "ВЫКЛ"),
           action: () => toggleKey("farmFinishOresEnabled") },
-        { cat: "FARM", kw: "метод порталы фикс", label: () => "⚙ Метод добивания: " + (config.farmFinishMode === "FIXED" ? "🔨 Фикс. удары" : "🔮 По порталам"),
-          action: () => { config.farmFinishMode = (config.farmFinishMode === "PORTAL") ? "FIXED" : "PORTAL"; Storage.syncActiveConfig(); } },
-        { cat: "FARM", kw: "ударов фикс кирка", label: () => "🔨 Ударов в Фикс-режиме: " + config.farmFinishFixedTaps + " шт.",
-          action: (bc) => promptInt(bc, "Ударов киркой после бомб (1–30)", "farmFinishFixedTaps", 1, 30) },
-        { cat: "FARM", kw: "серия ударов лимит пауза кирки взрыв макс", label: () => "👆 Параметры CV-кирки (серия: " + config.farmFinishBurstTaps + ", макс: " + config.farmFinishMaxTaps + ")",
-          action: (bc) => {
-              let sub = dialogs.select(bc + " › Параметры кирки (CV)", [
-                  "👆 Ударов за серию: " + config.farmFinishBurstTaps + " шт. (1–5)",
-                  "🔢 Макс. ударов на этаж: " + config.farmFinishMaxTaps + " шт. (1–15)",
-                  "💥 Ждать взрыва до проверки: " + config.farmBombExplodeMs + " мс",
-                  "⏱ Лимит времени на этаж: " + config.farmFinishMaxSec + " сек",
-                  "⚡ Скорость ударов кирки: " + config.farmFinishTapDelayMs + " мс",
-                  "⬅ Назад"
-              ]);
-              if (sub === 0) promptInt(bc, "Ударов за серию (1–5)", "farmFinishBurstTaps", 1, 5);
-              else if (sub === 1) promptInt(bc, "Макс. ударов на 1 этаж (1–15)", "farmFinishMaxTaps", 1, 15);
-              else if (sub === 2) promptInt(bc, "Ждать взрыва бомб до проверки (мс, 80–400)", "farmBombExplodeMs", 80, 400);
-              else if (sub === 3) promptInt(bc, "Лимит на этаж (сек)", "farmFinishMaxSec", 1, 30);
-              else if (sub === 4) promptInt(bc, "Пауза ударов (мс)", "farmFinishTapDelayMs", 25, 300);
-          } },
+        { cat: "FARM", kw: "ударов фикс кирка сколько раз", label: () => "🔨 Ударов киркой после бомб: " + config.farmFinishFixedTaps + " шт.",
+          action: (bc) => promptInt(bc, "Сколько ударов киркой делать (1–30)", "farmFinishFixedTaps", 1, 30) },
+        { cat: "FARM", kw: "скорость пауза ударов кирки", label: () => "⚡ Скорость ударов кирки: " + config.farmFinishTapDelayMs + " мс",
+          action: (bc) => promptInt(bc, "Пауза между ударами кирки (мс, 20–300)", "farmFinishTapDelayMs", 20, 300) },
 
         // --- Зарядка и Авто-цикл ---
         { cat: "CHARGE", kw: "черри цель battery gem d20", label: () => "🍒 Цель Cherry Bomb: " + cherryLabel(),
@@ -1616,11 +1392,6 @@ const Menus = (function() {
           action: () => toggleKey("lootbugBuyChecked") },
 
         // --- Экран, OLED и Защита ---
-        { cat: "SCREEN", kw: "рут root быстрые клики rootautomator", label: () => "⚡ Быстрые Root-клики: " + (config.useRootClicks ? "ВКЛ" : "ВЫКЛ"),
-          action: () => {
-              toggleKey("useRootClicks");
-              if (config.useRootClicks) { TouchHelper.resetTry(); TouchHelper.ensureRoot(); }
-          } },
         { cat: "SCREEN", kw: "шторка олед затемнение oled", label: () => "🌑 OLED-шторка: " + (config.oledCurtainEnabled ? "ВКЛ (" + config.oledCurtainOpacity + "%)" : "ВЫКЛ"),
           action: () => { toggleKey("oledCurtainEnabled"); Hud.updateCurtainBtn(); } },
         { cat: "SCREEN", kw: "плотность прозрачность шторки", label: () => "🌗 Плотность шторки: " + config.oledCurtainOpacity + "%",
@@ -1749,7 +1520,7 @@ const Menus = (function() {
                 if (cn && cn.trim()) {
                     Storage.getProfiles().push({
                         id: "prof_" + Date.now(), name: cn.trim(), mode: prof.mode,
-                        migrated265: true, migrated266: true, settings: Storage.cloneSettings(prof.settings)
+                        settings: Storage.cloneSettings(prof.settings)
                     });
                     Storage.saveProfiles();
                 }
@@ -1784,7 +1555,7 @@ const Menus = (function() {
             else if (c === iCreate) {
                 let n = dialogs.rawInput(bc + " › Новый профиль", "⭐ Мой профиль");
                 if (n && n.trim()) {
-                    let np = { id: "prof_" + Date.now(), name: n.trim(), mode: state.currentMode, migrated265: true, migrated266: true, settings: Storage.cloneSettings(config) };
+                    let np = { id: "prof_" + Date.now(), name: n.trim(), mode: state.currentMode, settings: Storage.cloneSettings(config) };
                     list.push(np);
                     activateProfile(np);
                 }
