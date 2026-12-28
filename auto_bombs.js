@@ -8,8 +8,8 @@ const SHOTS_PER_BOMB = 1;   // Ставьте 1 для режима "Fire All" (
 // === КООРДИНАТЫ (Pixel 7 Pro) ===
 const COORDS = {
     // Боковые иконки переключения (справа)
-    tabBombs: { x: 1175, y: 2580 },       // Иконка бомбы (над мороженым)
-    tabItems: { x: 1175, y: 2770 },       // Иконка мороженого (инвентарь)
+    tabBombs: { x: 1185, y: 2600 },       // Иконка бомбы (над мороженым)
+    tabItems: { x: 1185, y: 2805 },       // Иконка мороженого (инвентарь)
 
     // Режим Фарма (2-й ряд)
     bombOfPlenty: { x: 497, y: 2502 },    // Бомба изобилия (3-я во 2-м ряду)
@@ -23,7 +23,7 @@ const COORDS = {
     infinityBomb: { x: 954, y: 2505 },    // Infinity Bomb (6-я во 2-м ряду)
 
     // Инвентарь
-    chargeMagnet: { x: 1106, y: 2505 },   // Charge Magnet (7-й в 4-м ряду)
+    chargeMagnet: { x: 1050, y: 2515 },   // Charge Magnet (7-й в 4-м ряду)
 
     // Общая кнопка действия (Fire / Use)
     actionButton: { x: 1035, y: 2802 }
@@ -143,7 +143,7 @@ function useMagnetAndReturn() {
         sleep(130);
     }
 
-    // Нажимаем на иконку бомбы над мороженым (возвращаемся к бомбам)
+    // Возвращаемся во вкладку бомб
     safeClick(COORDS.tabBombs);
     sleep(250);
 }
