@@ -262,6 +262,19 @@ const Runners = (function() {
 
             Engine.emit("frame", img, state.currentMode);
 
+           // Автозакрытие левых уведомлений (чтобы не перекрывали жуков)
+            if (!state.debugDryRun && config.noticesInboxEnabled && Vision.isBombTabOpen(img)) {
+                let sideNotes = Vision.findSideNotices(img);
+                if (sideNotes && sideNotes.length > 0) {
+                    for (let ni = 0; ni < sideNotes.length && !state.isPaused; ni++) {
+                        safeClick(sideNotes[ni], ignorePause, "Закр.Увед.");
+                        sleep(h.ms(140, 80));
+                    }
+                    Engine.emit("log", "INFO", "Закрыто боковых уведомлений: " + sideNotes.length);
+                    img = rawCapture() || img;
+                }
+            }
+
             if (Vision.isLootbugOpen(img)) {
                 img = handleLootbugInside(rawCapture, img);
                 state.watchdogMissCount = 0;

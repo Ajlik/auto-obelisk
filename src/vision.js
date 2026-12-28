@@ -375,6 +375,39 @@ const Vision = (function() {
         }
     }
 
+// Поиск левых уведомлений (Polychrome Shard / Pet Level и т.п.) без X.
+    // Проверяем x: 0.16..0.31*W, чтобы не задевать узкую панель бафов слева (0..0.14*W).
+    function findSideNotices(img) {
+        let hits = [];
+        if (!img || !isBombTabOpen(img)) return hits;
+        let w = img.getWidth(), h = img.getHeight();
+        let x0 = Math.round(w * 0.16);
+        let x1 = Math.round(w * 0.31);
+        let stepX = Math.max(8, Math.round(w * 0.02));
+        let dyOff = Math.round(h * 0.018);
+        let stepY = Math.max(6, Math.round(h * 0.006));
+        let centersY = [Math.round(h * 0.67), Math.round(h * 0.58), Math.round(h * 0.49)];
+        let bmp = getBitmapSafe(img);
+
+        for (let ci = 0; ci < centersY.length; ci++) {
+            let cy = centersY[ci];
+            let total = 0, darkBg = 0, brightTxt = 0;
+            for (let y = cy - dyOff; y <= cy + dyOff; y += stepY) {
+                for (let x = x0; x <= x1; x += stepX) {
+                    let c = bmp ? bmp.getPixel(x, y) : images.pixel(img, x, y);
+                    let r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
+                    total++;
+                    if (r < 62 && g < 62 && b < 72) darkBg++;
+                    else if (r > 180 && g > 180 && b > 185) brightTxt++;
+                }
+            }
+            if (total > 0 && (darkBg / total) >= 0.45 && brightTxt >= 3) {
+                hits.push({ x: Math.round(w * 0.21), y: cy });
+            }
+        }
+        return hits; // порядок снизу вверх — не сбивает координаты верхних карточек
+    }
+
     return {
         isBombTabOpen: isBombTabOpen,
         detectFireMode: detectFireMode,
@@ -389,7 +422,8 @@ const Vision = (function() {
         findClaimButton: findClaimButton,
         hasEventOreAt: hasEventOreAt,
         scanEventOres: scanEventOres,
-        updateDebugFromImage: updateDebugFromImage
+        updateDebugFromImage: updateDebugFromImage,
+        findSideNotices: findSideNotices
     };
 })();
 

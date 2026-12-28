@@ -617,6 +617,80 @@ const Menus = (function() {
         { cat: "SCREEN", kw: "уведомления notices скриншот inbox", render: (p) => addToggleRow(p, "📨", "Notices Inbox", "Скринить неизвестные окна (до 20)", config.noticesInboxEnabled, () => toggleKey("noticesInboxEnabled")) }
     ];
 
+   function getBombMeta(key) {
+        for (let i = 0; i < ALL_BOMBS_LIST.length; i++) {
+            if (ALL_BOMBS_LIST[i].key === key) return ALL_BOMBS_LIST[i];
+        }
+        return { key: key, label: key, sub: "" };
+    }
+
+    function moveFarmBomb(index, delta) {
+        if (!Array.isArray(config.farmCustomBombs)) return;
+        let to = index + delta;
+        if (to < 0 || to >= config.farmCustomBombs.length) return;
+        let tmp = config.farmCustomBombs[index];
+        config.farmCustomBombs[index] = config.farmCustomBombs[to];
+        config.farmCustomBombs[to] = tmp;
+        Storage.syncActiveConfig();
+        Hud.updateTelemetry();
+    }
+
+    function addBombOrderRow(parent, idx, total, key) {
+        let meta = getBombMeta(key);
+        let row = new LL(context);
+        row.setOrientation(LL.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(6), dp(8), dp(6));
+        setRoundedBg(row, "#0C211C", 9, "#10B981", 0.9);
+        let lp = new LP(LP.MATCH_PARENT, LP.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, dp(4));
+        row.setLayoutParams(lp);
+
+        let num = makePill("#" + (idx + 1), "#6EE7B7", "#064E3B", "#10B981");
+        let nLp = new LP(LP.WRAP_CONTENT, LP.WRAP_CONTENT);
+        nLp.setMargins(0, 0, dp(7), 0);
+        num.setLayoutParams(nLp);
+        row.addView(num);
+
+        let name = makeText(meta.label, 11, "#F1F5F9", true, 1);
+        name.setLayoutParams(new LP(0, LP.WRAP_CONTENT, 1));
+        row.addView(name);
+
+        function addMiniBtn(txt, fg, bg, stroke, onClick, mr) {
+            let b = makeText(txt, 11, fg, true, 1);
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(dp(8), dp(3), dp(8), dp(3));
+            setRoundedBg(b, bg, 6, stroke, 0.8);
+            let bLp = new LP(LP.WRAP_CONTENT, LP.WRAP_CONTENT);
+            bLp.setMargins(dp(4), 0, mr ? dp(2) : 0, 0);
+            b.setLayoutParams(bLp);
+            b.setClickable(true);
+            b.setOnClickListener(() => runAction(onClick));
+            row.addView(b);
+        }
+
+        if (idx > 0) addMiniBtn("↑", "#E2E8F0", "#1E293B", "#475569", () => moveFarmBomb(idx, -1), false);
+        if (idx < total - 1) addMiniBtn("↓", "#E2E8F0", "#1E293B", "#475569", () => moveFarmBomb(idx, 1), false);
+        addMiniBtn("✖", "#FCA5A5", "#3B1219", "#991B1B", () => toggleFarmBombKey(key), false);
+
+        parent.addView(row);
+    }
+
+    function addBombPickRow(parent, b, orderIdx) {
+        let on = (orderIdx >= 0);
+        addCardRow(parent, {
+            title: b.label,
+            subtitle: b.sub,
+            badgeText: on ? ("#" + (orderIdx + 1)) : "ВЫКЛ",
+            badgeFg: on ? "#6EE7B7" : "#94A3B8",
+            badgeBg: on ? "#064E3B" : "#1E293B",
+            badgeStroke: on ? "#10B981" : "#334155",
+            bg: on ? "#0C211C" : "#131C2E",
+            stroke: on ? "#10B981" : "#243044",
+            onClick: () => runAction(() => toggleFarmBombKey(b.key))
+        });
+    }
+
     function screenFarmBombs() {
         return {
             title: "Бомбы для Фарма",
@@ -645,27 +719,30 @@ const Menus = (function() {
                     }
                 });
                 if (isCustom) {
+                    if (!Array.isArray(config.farmCustomBombs) || !config.farmCustomBombs.length) {
+                        config.farmCustomBombs = ["bombOfPlenty"];
+                    }
                     addValueRow(list, "🎯", "Выстрелов на каждую бомбу", "Сколько раз жать FIRE", (config.farmShotsPerBomb || 1) + " шт.", "#93C5FD", () => promptInt("Выстрелов на бомбу (1–20)", "farmShotsPerBomb", 1, 20));
+
+                    addSection(list, "Порядок запуска (" + config.farmCustomBombs.length + ")");
+                    for (let k = 0; k < config.farmCustomBombs.length; k++) {
+                        addBombOrderRow(list, k, config.farmCustomBombs.length, config.farmCustomBombs[k]);
+                    }
+
                     addSection(list, "1-й ряд бомб");
                     for (let i = 0; i < ALL_BOMBS_LIST.length; i++) {
                         let b = ALL_BOMBS_LIST[i];
-                        if (b.row === 1) {
-                            let on = Array.isArray(config.farmCustomBombs) && config.farmCustomBombs.indexOf(b.key) >= 0;
-                            addToggleRow(list, "", b.label, b.sub, on, () => toggleFarmBombKey(b.key));
-                        }
+                        if (b.row === 1) addBombPickRow(list, b, config.farmCustomBombs.indexOf(b.key));
                     }
                     addSection(list, "2-й ряд бомб");
                     for (let i = 0; i < ALL_BOMBS_LIST.length; i++) {
                         let b = ALL_BOMBS_LIST[i];
-                        if (b.row === 2) {
-                            let on = Array.isArray(config.farmCustomBombs) && config.farmCustomBombs.indexOf(b.key) >= 0;
-                            addToggleRow(list, "", b.label, b.sub, on, () => toggleFarmBombKey(b.key));
-                        }
+                        if (b.row === 2) addBombPickRow(list, b, config.farmCustomBombs.indexOf(b.key));
                     }
                 } else {
                     addInfoBox(list, [
-                        { text: "Сейчас работает классическая быстрая связка: Transmuter → Bomb of Plenty → добивание киркой (если включено).", color: "#94A3B8", size: 9.5 },
-                        { text: "Переключи «Режим выбора» выше на «Свои бомбы», чтобы выбрать 1 конкретную бомбу или свой набор.", color: "#93C5FD", size: 9.5 }
+                        { text: "Сейчас работает классическая быстрая связка: 1. Transmuter → 2. Bomb of Plenty → добивание киркой (если включено).", color: "#94A3B8", size: 9.5 },
+                        { text: "Переключи «Режим выбора» выше на «Свои бомбы», чтобы выбрать 1 конкретную бомбу или задать свой порядок.", color: "#93C5FD", size: 9.5 }
                     ]);
                 }
             }
