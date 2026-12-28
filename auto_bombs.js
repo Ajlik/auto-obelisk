@@ -3,28 +3,27 @@ auto.waitFor();
 // === НАСТРОЙКИ РЕЖИМА ЧЕЛЛЕНДЖА ===
 const COMBO_REPEATS = 5;    // Сколько раз повторять связку Cherry -> Battery -> D20
 const MAGNET_CLICKS = 1;    // Сколько Charge Magnet прожимать за один заход в инвентарь
-const SHOTS_PER_BOMB = 1;   // Ставьте 1, если в игре включен режим "Fire All" (выкидывает весь запас за клик).
-                            // Если стоит "Fire Fast", можно увеличить (например, до 10-20) или зажимать кнопку.
+const SHOTS_PER_BOMB = 1;   // Ставьте 1 для режима "Fire All" (сброс всех зарядов за клик)
 
 // === КООРДИНАТЫ (Pixel 7 Pro) ===
 const COORDS = {
-    // Нижнее меню вкладок
-    tabBombs: { x: 345, y: 2970 },       // Вкладка бомб (кирка)
-    tabItems: { x: 510, y: 2970 },       // Вкладка инвентаря (сундук)
+    // Боковые иконки переключения (справа)
+    tabBombs: { x: 1175, y: 2580 },       // Иконка бомбы (над мороженым)
+    tabItems: { x: 1175, y: 2770 },       // Иконка мороженого (инвентарь)
 
     // Режим Фарма (2-й ряд)
-    bombOfPlenty: { x: 497, y: 2502 },   // Бомба изобилия (3-я во 2-м ряду)
-    transmuterBomb: { x: 1106, y: 2514 },// Трансмутационная бомба (7-я во 2-м ряду)
+    bombOfPlenty: { x: 497, y: 2502 },    // Бомба изобилия (3-я во 2-м ряду)
+    transmuterBomb: { x: 1106, y: 2514 }, // Трансмутационная бомба (7-я во 2-м ряду)
 
     // Режим Челленджа
-    gemBomb: { x: 193, y: 2333 },        // Gem Bomb (1-я в 1-м ряду)
-    cherryBomb: { x: 345, y: 2333 },     // Cherry Bomb (2-я в 1-м ряду)
-    batteryBomb: { x: 497, y: 2333 },    // Battery Bomb (3-я в 1-м ряду)
-    d20Bomb: { x: 649, y: 2333 },        // D20 Bomb (4-я в 1-м ряду)
-    infinityBomb: { x: 954, y: 2505 },   // Infinity Bomb (6-я во 2-м ряду)
+    gemBomb: { x: 193, y: 2333 },         // Gem Bomb (1-я в 1-м ряду)
+    cherryBomb: { x: 345, y: 2333 },      // Cherry Bomb (2-я в 1-м ряду)
+    batteryBomb: { x: 497, y: 2333 },     // Battery Bomb (3-я в 1-м ряду)
+    d20Bomb: { x: 649, y: 2333 },         // D20 Bomb (4-я в 1-м ряду)
+    infinityBomb: { x: 954, y: 2505 },    // Infinity Bomb (6-я во 2-м ряду)
 
     // Инвентарь
-    chargeMagnet: { x: 1106, y: 2505 },  // Charge Magnet (7-й в 4-м ряду)
+    chargeMagnet: { x: 1106, y: 2505 },   // Charge Magnet (7-й в 4-м ряду)
 
     // Общая кнопка действия (Fire / Use)
     actionButton: { x: 1035, y: 2802 }
@@ -130,7 +129,7 @@ function fireBomb(bombCoord, times) {
 
 function useMagnetAndReturn() {
     if (isPaused || currentMode !== "CHALLENGE") return;
-    // Переходим во вкладку инвентаря
+    // Нажимаем на мороженое (открываем инвентарь)
     safeClick(COORDS.tabItems);
     sleep(250);
     if (isPaused || currentMode !== "CHALLENGE") return;
@@ -144,7 +143,7 @@ function useMagnetAndReturn() {
         sleep(130);
     }
 
-    // Возвращаемся во вкладку бомб
+    // Нажимаем на иконку бомбы над мороженым (возвращаемся к бомбам)
     safeClick(COORDS.tabBombs);
     sleep(250);
 }
@@ -172,11 +171,11 @@ threads.start(function() {
 
             sleep(FLOOR_RESPAWN_DELAY + random(0, 40));
         } else {
-            // 1. Выкидываем все Gem Bomb
+            // 1. Выкидываем Gem Bomb
             fireBomb(COORDS.gemBomb, SHOTS_PER_BOMB);
             if (isPaused || currentMode !== "CHALLENGE") continue;
 
-            // 2. Выкидываем все Infinity Bomb
+            // 2. Выкидываем Infinity Bomb
             fireBomb(COORDS.infinityBomb, SHOTS_PER_BOMB);
             if (isPaused || currentMode !== "CHALLENGE") continue;
 
@@ -189,7 +188,7 @@ threads.start(function() {
             }
             if (isPaused || currentMode !== "CHALLENGE") continue;
 
-            // 4. Заходим в инвентарь, используем Charge Magnet и возвращаемся
+            // 4. Заходим в мороженое, используем Charge Magnet и возвращаемся в бомбы
             useMagnetAndReturn();
 
             sleep(200 + random(0, 50));
