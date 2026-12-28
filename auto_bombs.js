@@ -16,14 +16,14 @@ const COORDS = {
     tabBombs: { x: 1291, y: 2595 },       // Иконка бомбы (над мороженым)
     tabItems: { x: 1291, y: 2792 },       // Иконка мороженого (инвентарь)
 
-    // Переключатель режима стрельбы (Fire Slow / Fast / All)
-    fireModeToggle: { x: 1074, y: 2670 }, // Ваши координаты с последнего скриншота
+    // Переключатель режима стрельбы (Slow -> All -> Fast)
+    fireModeToggle: { x: 1074, y: 2670 },
 
     // Режим Фарма (2-й ряд бомб)
     bombOfPlenty: { x: 497, y: 2502 },    // Бомба изобилия (3-я во 2-м ряду)
     transmuterBomb: { x: 1106, y: 2514 }, // Трансмутационная бомба (7-я во 2-м ряду)
 
-    // Режим Зарядки (бывший Челлендж)
+    // Режим Зарядки
     gemBomb: { x: 193, y: 2333 },         // Gem Bomb (1-я в 1-м ряду)
     cherryBomb: { x: 345, y: 2333 },      // Cherry Bomb (2-я в 1-м ряду)
     batteryBomb: { x: 497, y: 2333 },     // Battery Bomb (3-я в 1-м ряду)
@@ -114,7 +114,7 @@ window.btnToggle.click(() => {
     toast(isPaused ? "Пауза" : "Запуск");
 });
 
-// Переключение режима скрипта + автоматическое переключение Fire Slow / Fire All
+// Переключение режима скрипта + автопереключение огня (Slow -> All -> Fast)
 window.btnMode.click(() => {
     currentMode = (currentMode === "FARM") ? "CHARGE" : "FARM";
     ui.run(() => {
@@ -129,13 +129,13 @@ window.btnMode.click(() => {
 
     threads.start(function() {
         if (currentMode === "CHARGE") {
-            // Переключаем Fire Slow -> Fire Fast -> Fire All (2 клика)
-            safeClick(COORDS.fireModeToggle);
-            sleep(120);
+            // Fire Slow -> Fire All (1 клик)
             safeClick(COORDS.fireModeToggle);
             toast("Режим: Зарядка (Fire All)");
         } else {
-            // Переключаем Fire All -> Fire Slow (1 клик)
+            // Fire All -> Fire Fast -> Fire Slow (2 клика)
+            safeClick(COORDS.fireModeToggle);
+            sleep(120);
             safeClick(COORDS.fireModeToggle);
             toast("Режим: Фарм (Fire Slow)");
         }
@@ -270,8 +270,7 @@ threads.start(function() {
 
             // 2. Повторяем связку Cherry -> Battery -> D20
             for (let r = 0; r < config.comboRepeats; r++) {
-
-if (isPaused || currentMode !== "CHARGE") break;
+                if (isPaused || currentMode !== "CHARGE") break;
 fireBomb(COORDS.cherryBomb, config.shotsPerBomb);
 fireBomb(COORDS.batteryBomb, config.shotsPerBomb);
 fireBomb(COORDS.d20Bomb, config.shotsPerBomb);
