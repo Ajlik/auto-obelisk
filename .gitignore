@@ -1,0 +1,8 @@
+﻿private/
+backups/
+notices/
+dist/
+*.log
+*.png
+*.jpg
+*.bak
