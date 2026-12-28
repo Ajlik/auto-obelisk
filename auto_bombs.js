@@ -1,4 +1,4 @@
-// авто бомбы v 2.6.3 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.6.4 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.6.3";
+const APP_VERSION = "v 2.6.4";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -47,14 +47,14 @@ const DEFAULT_SETTINGS = {
     magnetClicks: 3,
     shotsPerBomb: 1,
     floorRespawnDelay: 400,
-    farmSwitchDelayMs: 40,            // v 2.6.3: быстрая задержка между Transmuter и Plenty в Фарме
-    clickDelay: 110,                  // Задержка кликов в Зарядке
+    farmSwitchDelayMs: 40,
+    clickDelay: 20,
     farmFinishOresEnabled: true,
     farmFinishMode: "PORTAL",         // "PORTAL" | "FIXED"
     farmFinishFixedTaps: 6,
-    farmFinishMaxSec: 5,
+    farmFinishMaxSec: 3,              // v 2.6.4: компактный лимит 3 сек
     farmFinishTapDelayMs: 50,
-    farmFinishBurstTaps: 2,
+    farmFinishBurstTaps: 1,           // v 2.6.4: по 1 точному удару до перепроверки
     autoFarmMinutes: 15,
     autoChargeCycles: 1,
     autoFreebiesEnabled: true,
@@ -74,7 +74,7 @@ const DEFAULT_SETTINGS = {
     sleepTimerMinutes: 0,
     eventCollectOres: true,
     eventOreSwipeMode: false,
-    eventOreHoldMs: 100,              // v 2.6.3: длительность нажатия на руду в Ивенте (мс)
+    eventOreHoldMs: 100,
     eventCatchSnowflakes: true,
     eventAutoCollapseSeasonal: true,
     eventLoopDelayMs: 250,
@@ -612,16 +612,19 @@ const Vision = (function() {
         return b >= 235 && g <= 105 && (b - r) >= 25;
     }
 
-    function findSurvivingOreTargets(img) {
-        if (!img) return [];
+    // v 2.6.4: точная фиксация целей (радиус 220px) + общее число точек для отлова смены этажа
+    function analyzePortals(img) {
+        if (!img) return { targets: [], totalPts: 0 };
         let targets = [];
+        let totalPts = 0;
         for (let y = 620; y <= 2040; y += 16) {
             for (let x = 240; x <= 1200; x += 16) {
                 if (isPurplePortalPixel(images.pixel(img, x, y))) {
+                    totalPts++;
                     let merged = false;
                     for (let i = 0; i < targets.length; i++) {
                         let dx = x - targets[i].x, dy = y - targets[i].y;
-                        if (dx * dx + dy * dy <= 22500) {
+                        if (dx * dx + dy * dy <= 48400) { // 220px
                             targets[i].hits++;
                             merged = true;
                             break;
@@ -633,15 +636,27 @@ const Vision = (function() {
         }
         let valid = [];
         for (let i = 0; i < targets.length; i++) {
-            if (targets[i].hits >= 2) valid.push(targets[i]);
+            if (targets[i].hits >= 3) valid.push(targets[i]);
         }
-        return valid;
+        return { targets: valid, totalPts: totalPts };
     }
 
+    function countTotalPortalPts(img) {
+        if (!img) return 0;
+        let totalPts = 0;
+        for (let y = 620; y <= 2040; y += 16) {
+            for (let x = 240; x <= 1200; x += 16) {
+                if (isPurplePortalPixel(images.pixel(img, x, y))) totalPts++;
+            }
+        }
+        return totalPts;
+    }
+
+    // Уменьшенный квадрат (±55 px), чтобы новые камни соседних точек не цеплялись
     function isOreTargetAlive(img, cx, cy) {
         if (!img) return false;
-        let x1 = Math.max(200, cx - 80), x2 = Math.min(1240, cx + 80);
-        let y1 = Math.max(580, cy - 80), y2 = Math.min(2080, cy + 80);
+        let x1 = Math.max(200, cx - 55), x2 = Math.min(1240, cx + 55);
+        let y1 = Math.max(580, cy - 55), y2 = Math.min(2080, cy + 55);
         let hits = 0;
         for (let y = y1; y <= y2; y += 16) {
             for (let x = x1; x <= x2; x += 16) {
@@ -667,7 +682,6 @@ const Vision = (function() {
         return darkTabs >= 4;
     }
 
-    // v 2.6.3: определяем вкладку Fight по её затемнению (выбранная вкладка <= 165, невыбранная >= 220)
     function isEventFightOpen(img) {
         if (!img) return false;
         let maxVal = 0;
@@ -812,7 +826,8 @@ const Vision = (function() {
     return {
         isBombTabOpen: isBombTabOpen,
         detectFireMode: detectFireMode,
-        findSurvivingOreTargets: findSurvivingOreTargets,
+        analyzePortals: analyzePortals,
+        countTotalPortalPts: countTotalPortalPts,
         isOreTargetAlive: isOreTargetAlive,
         isEventOpen: isEventOpen,
         isEventFightOpen: isEventFightOpen,
@@ -1013,6 +1028,7 @@ const Runners = (function() {
         return true;
     }
 
+    // v 2.6.4: защита от окна жука, точные удары и мгновенный стоп при появлении нового этажа
     function finishSurvivingOres() {
         if (!config.farmFinishOresEnabled || state.isPaused) return;
 
@@ -1030,9 +1046,18 @@ const Runners = (function() {
 
         Screen.withCurtainHidden(function(rawCapture) {
             let img0 = rawCapture();
-            let targets = Vision.findSurvivingOreTargets(img0);
+            if (!img0) return;
+
+            if (!Vision.isBombTabOpen(img0)) {
+                if (Vision.isLootbugOpen(img0)) handleLootbugPopup(img0);
+                return;
+            }
+
+            let info = Vision.analyzePortals(img0);
+            let targets = info.targets;
             if (!targets.length) return;
 
+            let prevTotalPts = info.totalPts;
             state.stats.farmFinished++;
             lifetimeStats.farmFinished++;
 
@@ -1050,6 +1075,17 @@ const Runners = (function() {
                 sleep(95);
                 let img = rawCapture();
                 if (!img) break;
+
+                // Если случайно открылось окно жука (или другое окно) — сразу закрываем и выходим
+                if (!Vision.isBombTabOpen(img)) {
+                    if (Vision.isLootbugOpen(img)) handleLootbugPopup(img);
+                    break;
+                }
+
+                // Если общее число фиолетовых точек резко выросло — появился новый этаж, стоп!
+                let curTotalPts = Vision.countTotalPortalPts(img);
+                if (curTotalPts > prevTotalPts + 10) break;
+                prevTotalPts = curTotalPts;
 
                 let remaining = [];
                 for (let i = 0; i < targets.length; i++) {
@@ -1083,7 +1119,6 @@ const Runners = (function() {
         }
         if (state.isPaused) return;
 
-        // v 2.6.3: отдельная быстрая задержка между Transmuter и Bomb of Plenty
         let d = Math.max(20, config.farmSwitchDelayMs);
         if (!safeClick(COORDS.transmuterBomb)) return;
         sleep(d + random(0, 10));
