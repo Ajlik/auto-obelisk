@@ -1,27 +1,27 @@
 auto.waitFor();
 
 // === НАСТРОЙКИ РЕЖИМА ЧЕЛЛЕНДЖА ===
-const CHERRY_SHOTS = 5;           // Сколько Cherry Bomb бросать перед Battery Bomb
-const BATTERY_SHOTS = 2;          // Сколько Battery Bomb бросать для сброса зарядов
-const USE_D20_BOMB = true;        // Бросать ли D20 Bomb после Battery для регена зарядов
-const USE_CHARGE_MAGNETS = false; // Поставьте true, чтобы скрипт сам тратил Charge Magnet из инвентаря
-const MAGNET_EVERY_CYCLES = 15;   // Раз в сколько циклов использовать магниты
-const MAGNET_CLICKS = 5;          // Сколько магнитов прожимать за один заход
+const COMBO_REPEATS = 5;    // Сколько раз повторять связку Cherry -> Battery -> D20
+const MAGNET_CLICKS = 1;    // Сколько Charge Magnet прожимать за один заход в инвентарь
+const SHOTS_PER_BOMB = 1;   // Ставьте 1, если в игре включен режим "Fire All" (выкидывает весь запас за клик).
+                            // Если стоит "Fire Fast", можно увеличить (например, до 10-20) или зажимать кнопку.
 
 // === КООРДИНАТЫ (Pixel 7 Pro) ===
 const COORDS = {
     // Нижнее меню вкладок
     tabBombs: { x: 345, y: 2970 },       // Вкладка бомб (кирка)
-    tabItems: { x: 505, y: 2970 },       // Вкладка инвентаря (сундук)
+    tabItems: { x: 510, y: 2970 },       // Вкладка инвентаря (сундук)
 
-    // Режим Фарма (2-й ряд бомб)
-    bombOfPlenty: { x: 497, y: 2502 },   // Бомба изобилия
-    transmuterBomb: { x: 1106, y: 2514 },// Трансмутационная бомба
+    // Режим Фарма (2-й ряд)
+    bombOfPlenty: { x: 497, y: 2502 },   // Бомба изобилия (3-я во 2-м ряду)
+    transmuterBomb: { x: 1106, y: 2514 },// Трансмутационная бомба (7-я во 2-м ряду)
 
-    // Режим Челленджа (1-й ряд бомб)
+    // Режим Челленджа
+    gemBomb: { x: 193, y: 2333 },        // Gem Bomb (1-я в 1-м ряду)
     cherryBomb: { x: 345, y: 2333 },     // Cherry Bomb (2-я в 1-м ряду)
-    batteryBomb: { x: 649, y: 2333 },    // Battery Bomb (4-я в 1-м ряду)
-    d20Bomb: { x: 802, y: 2333 },        // D20 Bomb (5-я в 1-м ряду)
+    batteryBomb: { x: 497, y: 2333 },    // Battery Bomb (3-я в 1-м ряду)
+    d20Bomb: { x: 649, y: 2333 },        // D20 Bomb (4-я в 1-м ряду)
+    infinityBomb: { x: 954, y: 2505 },   // Infinity Bomb (6-я во 2-м ряду)
 
     // Инвентарь
     chargeMagnet: { x: 1106, y: 2505 },  // Charge Magnet (7-й в 4-м ряду)
@@ -30,12 +30,11 @@ const COORDS = {
     actionButton: { x: 1035, y: 2802 }
 };
 
-const CLICK_DELAY = 100;
+const CLICK_DELAY = 110;
 const FLOOR_RESPAWN_DELAY = 400;
 
 let isPaused = false;
 let currentMode = "FARM"; // "FARM" или "CHALLENGE"
-let challengeCounter = 0;
 
 let savedBrightness = device.getBrightness();
 let savedBrightnessMode = device.getBrightnessMode();
@@ -84,7 +83,6 @@ window.btnToggle.click(() => {
 
 window.btnMode.click(() => {
     currentMode = (currentMode === "FARM") ? "CHALLENGE" : "FARM";
-    challengeCounter = 0;
     ui.run(() => {
         if (currentMode === "FARM") {
             window.btnMode.setText("💣 Фарм");
@@ -93,7 +91,7 @@ window.btnMode.click(() => {
         } else {
             window.btnMode.setText("🍒 Челлендж");
             window.btnMode.setBackgroundColor(colors.parseColor("#6A1B9A"));
-            toast("Режим: Челлендж (Cherry + Battery)");
+            toast("Режим: Челлендж");
         }
     });
 });
@@ -119,7 +117,8 @@ function safeClick(point) {
     click(rx, ry);
 }
 
-function shootBomb(bombCoord, times) {
+function fireBomb(bombCoord, times) {
+    if (isPaused || currentMode !== "CHALLENGE") return;
     safeClick(bombCoord);
     sleep(CLICK_DELAY + random(0, 20));
     for (let i = 0; i < times; i++) {
@@ -129,16 +128,23 @@ function shootBomb(bombCoord, times) {
     }
 }
 
-function refillWithMagnets() {
+function useMagnetAndReturn() {
+    if (isPaused || currentMode !== "CHALLENGE") return;
+    // Переходим во вкладку инвентаря
     safeClick(COORDS.tabItems);
     sleep(250);
+    if (isPaused || currentMode !== "CHALLENGE") return;
+
+    // Выбираем Charge Magnet и нажимаем Use
     safeClick(COORDS.chargeMagnet);
     sleep(150);
     for (let i = 0; i < MAGNET_CLICKS; i++) {
-        if (isPaused) break;
+        if (isPaused || currentMode !== "CHALLENGE") return;
         safeClick(COORDS.actionButton);
-        sleep(120);
+        sleep(130);
     }
+
+    // Возвращаемся во вкладку бомб
     safeClick(COORDS.tabBombs);
     sleep(250);
 }
@@ -166,27 +172,27 @@ threads.start(function() {
 
             sleep(FLOOR_RESPAWN_DELAY + random(0, 40));
         } else {
-            // 1. Накапливаем заряды Cherry Bomb
-            shootBomb(COORDS.cherryBomb, CHERRY_SHOTS);
+            // 1. Выкидываем все Gem Bomb
+            fireBomb(COORDS.gemBomb, SHOTS_PER_BOMB);
             if (isPaused || currentMode !== "CHALLENGE") continue;
 
-            // 2. Сбрасываем заряды на Battery Bomb
-            shootBomb(COORDS.batteryBomb, BATTERY_SHOTS);
+            // 2. Выкидываем все Infinity Bomb
+            fireBomb(COORDS.infinityBomb, SHOTS_PER_BOMB);
             if (isPaused || currentMode !== "CHALLENGE") continue;
 
-            // 3. При желании добавляем D20 для регена зарядов
-            if (USE_D20_BOMB) {
-                shootBomb(COORDS.d20Bomb, 1);
+            // 3. Повторяем 5 раз: Cherry -> Battery -> D20
+            for (let r = 0; r < COMBO_REPEATS; r++) {
+                if (isPaused || currentMode !== "CHALLENGE") break;
+                fireBomb(COORDS.cherryBomb, SHOTS_PER_BOMB);
+                fireBomb(COORDS.batteryBomb, SHOTS_PER_BOMB);
+                fireBomb(COORDS.d20Bomb, SHOTS_PER_BOMB);
             }
+            if (isPaused || currentMode !== "CHALLENGE") continue;
 
-            // 4. Автоиспользование Charge Magnet (если включено в настройках)
-            challengeCounter++;
-            if (USE_CHARGE_MAGNETS && challengeCounter >= MAGNET_EVERY_CYCLES) {
-                challengeCounter = 0;
-                refillWithMagnets();
-            }
+            // 4. Заходим в инвентарь, используем Charge Magnet и возвращаемся
+            useMagnetAndReturn();
 
-            sleep(300 + random(0, 50));
+            sleep(200 + random(0, 50));
         }
     }
 });
