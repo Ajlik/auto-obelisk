@@ -1,4 +1,4 @@
-// авто бомбы v 2.1 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.2 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -11,6 +11,7 @@ const profileStorage = storages.create("iom_autoclicker_profiles_v21");
 const DENSITY = context.getResources().getDisplayMetrics().density;
 
 const DEFAULT_SETTINGS = {
+    cherryTarget: "BATTERY",          // "BATTERY" | "GEM" | "D20"
     comboRepeats: 5,
     magnetClicks: 3,
     shotsPerBomb: 1,
@@ -24,9 +25,15 @@ const DEFAULT_SETTINGS = {
     lootbugCheckIntervalSec: 20,
     lootbugBuyChecked: true,
     oledCurtainEnabled: true,
-    oledCurtainOpacity: 95, // 85, 92, 95, 98, 100 (%)
+    oledCurtainOpacity: 95,           // 85, 92, 95, 98, 100 (%)
     dimScreenEnabled: true,
-    safetyCheckEnabled: true
+    autoCollapseOnStart: true,        // v 2.2: сворачивать в пилюлю при старте
+    safetyCheckEnabled: true,
+    watchdogEnabled: true,            // v 2.2: защита от случайных окон
+    watchdogMaxRetries: 4,
+    batteryGuardEnabled: true,        // v 2.2: автопауза при низком заряде
+    batteryMinPercent: 15,
+    sleepTimerMinutes: 0              // v 2.2: таймер сна (0 = выкл)
 };
 
 function cloneSettings(src) {
@@ -72,14 +79,14 @@ function createStarterProfiles() {
                 autoChargeCycles: 1,
                 oledCurtainEnabled: true,
                 oledCurtainOpacity: 100,
-                dimScreenEnabled: true
+                dimScreenEnabled: true,
+                batteryGuardEnabled: true,
+                batteryMinPercent: 15,
+                sleepTimerMinutes: 240
             })
         }
     ];
 }
-
-// Инициализируем cherryTarget в DEFAULT_SETTINGS
-DEFAULT_SETTINGS.cherryTarget = "BATTERY";
 
 let profiles = profileStorage.get("profiles", null);
 if (!profiles || !profiles.length) {
@@ -87,7 +94,6 @@ if (!profiles || !profiles.length) {
     profileStorage.put("profiles", profiles);
 }
 
-// Нормализуем поля у загруженных профилей
 for (let i = 0; i < profiles.length; i++) {
     profiles[i].settings = cloneSettings(profiles[i].settings);
     if (!profiles[i].mode) profiles[i].mode = "AUTO";
@@ -114,6 +120,30 @@ let config = cloneSettings(activeProfile.settings);
 function syncConfigToActiveProfile() {
     activeProfile.settings = cloneSettings(config);
     saveProfiles();
+}
+
+// Загрузка накопительной статистики за всё время
+const DEFAULT_LIFETIME = {
+    totalMs: 0,
+    farmThrows: 0,
+    chargeCycles: 0,
+    lootbugs: 0,
+    freebies: 0
+};
+
+function loadLifetimeStats() {
+    let saved = profileStorage.get("lifetimeStats", {});
+    let out = {};
+    for (let k in DEFAULT_LIFETIME) {
+        out[k] = (saved && typeof saved[k] === "number") ? saved[k] : 0;
+    }
+    return out;
+}
+
+let lifetimeStats = loadLifetimeStats();
+
+function saveLifetimeStats() {
+    profileStorage.put("lifetimeStats", lifetimeStats);
 }
 
 const COORDS = {
@@ -143,6 +173,8 @@ let currentMode = activeProfile.mode || "FARM"; // "FARM" | "CHARGE" | "AUTO"
 let autoPhase = "FARM";
 let autoFarmElapsedMs = 0;
 let autoChargeDone = 0;
+let sleepElapsedMs = 0;
+let watchdogMissCount = 0;
 
 let isScreenDimmed = false;
 let savedBrightness = device.getBrightness();
@@ -160,6 +192,7 @@ let stats = {
 let lastFreebieCheck = 0;
 let lastLootbugCheck = 0;
 let lastFireSyncCheck = 0;
+let lastLifetimeSaveMs = Date.now();
 
 // ======================== OLED-ШТОРКА ========================
 
@@ -180,9 +213,9 @@ function setCurtainVisible(show) {
     ui.run(() => {
         if (show) {
             curtain.oledCurtain.setBackgroundColor(colors.parseColor(getCurtainColorHex(config.oledCurtainOpacity)));
-            curtain.oledCurtain.setVisibility(0); // VISIBLE
+            curtain.oledCurtain.setVisibility(0);
         } else {
-            curtain.oledCurtain.setVisibility(8); // GONE
+            curtain.oledCurtain.setVisibility(8);
         }
     });
 }
@@ -231,9 +264,9 @@ function setRoundedBg(view, colorHex, radiusDp, strokeHex, strokeDp) {
 let window = floaty.window(
     <vertical id="rootBox" padding="8dp">
         <!-- Полный HUD -->
-        <vertical id="panelExpanded" w="140dp">
+        <vertical id="panelExpanded" w="142dp">
             <horizontal gravity="center_vertical" marginBottom="6dp">
-                <text id="dragHandle" text="⠿ v 2.1" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
+                <text id="dragHandle" text="⠿ v 2.2" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
                 <button id="btnCurtain" text="🌑" textSize="11sp" textColor="#FFFFFF" w="28dp" h="24dp" padding="0dp" marginRight="4dp"/>
                 <button id="btnCollapse" text="➖" textSize="10sp" textColor="#E2E8F0" w="28dp" h="24dp" padding="0dp"/>
             </horizontal>
@@ -244,22 +277,23 @@ let window = floaty.window(
                     <text id="txtTimer" text="00:00:00" textSize="9sp" textColor="#E2E8F0"/>
                 </horizontal>
                 <text id="txtProfile" text="📌 Разгон капа" textSize="9sp" textColor="#93C5FD" maxLines="1" ellipsize="end" marginBottom="2dp"/>
-                <text id="txtStats" text="💣0  ⚡0  🪲0  🎁0" textSize="9sp" textColor="#CBD5E1" gravity="center" marginBottom="3dp"/>
+                <text id="txtStats" text="💣0  ⚡0  🪲0  🎁0" textSize="9sp" textColor="#CBD5E1" gravity="center" marginBottom="2dp"/>
+                <text id="txtSleepInfo" text="" textSize="8sp" textColor="#FBBF24" gravity="center" visibility="gone" marginBottom="2dp"/>
                 <text id="txtAutoInfo" text="Режим: Авто-цикл" textSize="9sp" textColor="#5EEAD4" gravity="center"/>
-                <frame id="progressBg" w="124dp" h="5dp" marginTop="3dp">
+                <frame id="progressBg" w="126dp" h="5dp" marginTop="3dp">
                     <view id="progressFill" w="0dp" h="5dp"/>
                 </frame>
             </vertical>
 
-            <button id="btnToggle" text="▶ Старт" textSize="11sp" textColor="#FFFFFF" w="140dp" h="32dp" padding="0dp" marginBottom="5dp"/>
-            <button id="btnMode" text="🔄 Авто-цикл" textSize="11sp" textColor="#FFFFFF" w="140dp" h="32dp" padding="0dp" marginBottom="5dp"/>
+            <button id="btnToggle" text="▶ Старт" textSize="11sp" textColor="#FFFFFF" w="142dp" h="32dp" padding="0dp" marginBottom="5dp"/>
+            <button id="btnMode" text="🔄 Авто-цикл" textSize="11sp" textColor="#FFFFFF" w="142dp" h="32dp" padding="0dp" marginBottom="5dp"/>
 
             <horizontal marginBottom="5dp">
-                <button id="btnProfiles" text="🎛 Проф." textSize="10sp" textColor="#FFFFFF" w="68dp" h="30dp" padding="0dp" marginRight="4dp"/>
-                <button id="btnSettings" text="⚙ Настр." textSize="10sp" textColor="#FFFFFF" w="68dp" h="30dp" padding="0dp"/>
+                <button id="btnProfiles" text="🎛 Проф." textSize="10sp" textColor="#FFFFFF" w="69dp" h="30dp" padding="0dp" marginRight="4dp"/>
+                <button id="btnSettings" text="⚙ Настр." textSize="10sp" textColor="#FFFFFF" w="69dp" h="30dp" padding="0dp"/>
             </horizontal>
 
-            <button id="btnExit" text="✖ Выход" textSize="10sp" textColor="#FECACA" w="140dp" h="28dp" padding="0dp"/>
+            <button id="btnExit" text="✖ Выход" textSize="10sp" textColor="#FECACA" w="142dp" h="28dp" padding="0dp"/>
         </vertical>
 
         <!-- Компактная Пилюля -->
@@ -274,7 +308,6 @@ let window = floaty.window(
 
 window.setPosition(20, 360);
 
-// Применяем современный скруглённый стиль
 ui.run(() => {
     setRoundedBg(window.rootBox, "#E60F172A", 14, "#334155", 1);
     setRoundedBg(window.cardStats, "#1E293B", 10, "#334155", 1);
@@ -324,8 +357,17 @@ function updateTelemetryUI() {
         window.txtTimer.setText(formatDuration(stats.activeMs / 1000));
         window.txtStats.setText("💣" + stats.farmThrows + "  ⚡" + stats.chargeCycles + "  🪲" + stats.lootbugs + "  🎁" + stats.freebies);
 
+        if (config.sleepTimerMinutes > 0) {
+            let sleepTargetMs = config.sleepTimerMinutes * 60 * 1000;
+            let remSleepSec = Math.max(0, (sleepTargetMs - sleepElapsedMs) / 1000);
+            window.txtSleepInfo.setText("🌙 Сон через " + formatDuration(remSleepSec));
+            window.txtSleepInfo.setVisibility(0);
+        } else {
+            window.txtSleepInfo.setVisibility(8);
+        }
+
         let maxW = window.progressBg.getWidth();
-        if (!maxW || maxW <= 0) maxW = Math.round(124 * DENSITY);
+        if (!maxW || maxW <= 0) maxW = Math.round(126 * DENSITY);
 
         let pct = 0;
         let fillColor = "#3B82F6";
@@ -373,29 +415,6 @@ function updateModeButtonUI() {
     updateTelemetryUI();
 }
 
-function setPauseState(pause) {
-    isPaused = pause;
-    ui.run(() => {
-        if (isPaused) {
-            window.txtStatusDot.setText("● ПАУЗА");
-            window.txtStatusDot.setTextColor(colors.parseColor("#F59E0B"));
-            window.btnToggle.setText("▶ Старт");
-            window.btnPillToggle.setText("▶");
-            setRoundedBg(window.btnToggle, "#D97706", 9);
-            setRoundedBg(window.btnPillToggle, "#D97706", 9);
-            restoreScreen();
-        } else {
-            window.txtStatusDot.setText("● РАБОТА");
-            window.txtStatusDot.setTextColor(colors.parseColor("#10B981"));
-            window.btnToggle.setText("⏸ Пауза");
-            window.btnPillToggle.setText("⏸");
-            setRoundedBg(window.btnToggle, "#059669", 9);
-            setRoundedBg(window.btnPillToggle, "#059669", 9);
-            dimScreen();
-        }
-    });
-}
-
 function setCollapsedState(collapse) {
     isCollapsed = collapse;
     ui.run(() => {
@@ -405,6 +424,38 @@ function setCollapsedState(collapse) {
         } else {
             window.panelPill.setVisibility(8);
             window.panelExpanded.setVisibility(0);
+        }
+    });
+}
+
+function setPauseState(pause) {
+    isPaused = pause;
+    if (isPaused) {
+        saveLifetimeStats();
+    }
+    ui.run(() => {
+        if (isPaused) {
+            window.txtStatusDot.setText("● ПАУЗА");
+            window.txtStatusDot.setTextColor(colors.parseColor("#F59E0B"));
+            window.btnToggle.setText("▶ Старт");
+            window.btnPillToggle.setText("▶");
+            setRoundedBg(window.btnToggle, "#D97706", 9);
+            setRoundedBg(window.btnPillToggle, "#D97706", 9);
+            restoreScreen();
+            if (config.autoCollapseOnStart) {
+                setCollapsedState(false);
+            }
+        } else {
+            window.txtStatusDot.setText("● РАБОТА");
+            window.txtStatusDot.setTextColor(colors.parseColor("#10B981"));
+            window.btnToggle.setText("⏸ Пауза");
+            window.btnPillToggle.setText("⏸");
+            setRoundedBg(window.btnToggle, "#059669", 9);
+            setRoundedBg(window.btnPillToggle, "#059669", 9);
+            dimScreen();
+            if (config.autoCollapseOnStart) {
+                setCollapsedState(true);
+            }
         }
     });
 }
@@ -447,9 +498,9 @@ window.btnPillCurtain.click(toggleOledCurtainQuick);
 updateCurtainButtonUI();
 updateModeButtonUI();
 setPauseState(true);
-toast("авто бомбы v 2.1 готовы (на паузе).");
+toast("авто бомбы v 2.2 готовы (на паузе).");
 
-// ======================== БЕЗОПАСНОСТЬ И КЛИКИ ========================
+// ======================== БЕЗОПАСНОСТЬ, БАТАРЕЯ И КЛИКИ ========================
 
 function isGameForeground(autoPauseOnFail) {
     if (!config.safetyCheckEnabled) return true;
@@ -469,13 +520,29 @@ function isGameForeground(autoPauseOnFail) {
     return false;
 }
 
+function isBatteryLowOnBattery() {
+    if (!config.batteryGuardEnabled) return false;
+    try {
+        let level = device.getBattery();
+        let charging = device.isCharging();
+        return (!charging && level > 0 && level <= config.batteryMinPercent);
+    } catch (e) {
+        return false;
+    }
+}
+
 function toggleRunState() {
     if (isPaused) {
         if (!isGameForeground(false)) {
             toast("Откройте Idle Obelisk Miner для запуска!");
             return;
         }
+        if (isBatteryLowOnBattery()) {
+            toast("🔋 Заряд ≤ " + config.batteryMinPercent + "%! Подключите зарядку или измените порог.");
+            return;
+        }
         lastFireSyncCheck = 0;
+        watchdogMissCount = 0;
         setPauseState(false);
         toast("Запуск");
     } else {
@@ -531,6 +598,7 @@ function activateProfile(prof) {
     activeProfile = prof;
     activeProfileId = prof.id;
     config = cloneSettings(prof.settings);
+    sleepElapsedMs = 0;
     saveProfiles();
     updateCurtainButtonUI();
     switchSessionMode(prof.mode || "AUTO", true);
@@ -659,13 +727,13 @@ function openSmartVisionSettings() {
     }
 }
 
-function openOledSafetySettings() {
+function openOledUiSettings() {
     while (true) {
-        let choice = dialogs.select("🌑 Защита OLED и Безопасность", [
+        let choice = dialogs.select("🌑 OLED и Интерфейс", [
             "🌑 Чёрная OLED-шторка: " + (config.oledCurtainEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Гасит экран поверх игры во время работы (защита от выгорания)",
             "🌗 Плотность шторки: " + config.oledCurtainOpacity + "%\n   ↳ Насколько сильно затемнять (100% = полностью чёрный экран)",
             "🔅 Яркость экрана 1/255: " + (config.dimScreenEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Снижает яркость подсветки при старте и возвращает на паузе",
-            "🛡 Автопауза вне игры: " + (config.safetyCheckEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Блокирует клики и ставит паузу, если игра свёрнута",
+            "💊 Авто-пилюля при старте: " + (config.autoCollapseOnStart ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Сворачивает меню в пилюлю при Старте и раскрывает на Паузе",
             "⬅ Назад"
         ]);
         if (choice === -1 || choice === 4) break;
@@ -691,8 +759,54 @@ function openOledSafetySettings() {
             config.dimScreenEnabled = !config.dimScreenEnabled;
             syncConfigToActiveProfile();
         } else if (choice === 3) {
+            config.autoCollapseOnStart = !config.autoCollapseOnStart;
+            syncConfigToActiveProfile();
+        }
+    }
+}
+
+function openWatchdogBatterySleepSettings() {
+    while (true) {
+        let sleepDesc = config.sleepTimerMinutes > 0 ? (config.sleepTimerMinutes + " мин") : "ВЫКЛ";
+        let choice = dialogs.select("🛡 Watchdog, Батарея и Сон", [
+            "🛡 Watchdog (анти-застревание): " + (config.watchdogEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Закрывает случайные окна с X или ставит паузу при потере бомб",
+            "🔁 Попыток Watchdog до паузы: " + config.watchdogMaxRetries + "\n   ↳ Сколько раз пытаться вернуть экран бомб перед автопаузой",
+            "📱 Автопауза вне игры: " + (config.safetyCheckEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Блокирует клики, если игра свёрнута или вылетела",
+            "🔋 Battery Guard: " + (config.batteryGuardEnabled ? "ВКЛ (≤ " + config.batteryMinPercent + "%)" : "ВЫКЛ") + "\n   ↳ Ставит паузу, если телефон на батарее разрядился до порога",
+            "🌙 Таймер сна: " + sleepDesc + "\n   ↳ Автопауза через заданное время работы (0 = выкл)",
+            "⬅ Назад"
+        ]);
+        if (choice === -1 || choice === 5) break;
+
+        if (choice === 0) {
+            config.watchdogEnabled = !config.watchdogEnabled;
+            syncConfigToActiveProfile();
+        } else if (choice === 1) {
+            let wVal = dialogs.rawInput("Попыток Watchdog перед автопаузой\n(Рекомендуется 3–5):", String(config.watchdogMaxRetries));
+            if (wVal !== null && !isNaN(parseInt(wVal)) && parseInt(wVal) >= 1) {
+                config.watchdogMaxRetries = parseInt(wVal);
+                syncConfigToActiveProfile();
+            }
+        } else if (choice === 2) {
             config.safetyCheckEnabled = !config.safetyCheckEnabled;
             syncConfigToActiveProfile();
+        } else if (choice === 3) {
+            config.batteryGuardEnabled = !config.batteryGuardEnabled;
+            if (config.batteryGuardEnabled) {
+                let bVal = dialogs.rawInput("Порог заряда батареи (%)\n(Ниже этого % на батарее скрипт встанет на паузу):", String(config.batteryMinPercent));
+                if (bVal !== null && !isNaN(parseInt(bVal)) && parseInt(bVal) >= 5 && parseInt(bVal) <= 95) {
+                    config.batteryMinPercent = parseInt(bVal);
+                }
+            }
+            syncConfigToActiveProfile();
+        } else if (choice === 4) {
+            let tVal = dialogs.rawInput("Таймер сна в минутах\n(Введите 0 для отключения, например 120 = 2 часа):", String(config.sleepTimerMinutes));
+            if (tVal !== null && !isNaN(parseInt(tVal)) && parseInt(tVal) >= 0) {
+                config.sleepTimerMinutes = parseInt(tVal);
+                sleepElapsedMs = 0;
+                syncConfigToActiveProfile();
+                updateTelemetryUI();
+            }
         }
     }
 }
@@ -825,24 +939,35 @@ function openProfilesMenu() {
     }
 }
 
+function buildStatsReportText() {
+    return "📌 Профиль: " + activeProfile.name +
+        "\n\n--- Текущая сессия ---" +
+        "\n⏱ Время: " + formatDuration(stats.activeMs / 1000) +
+        "\n💣 Этажей (Фарм): " + stats.farmThrows +
+        "\n⚡ Циклов Зарядки: " + stats.chargeCycles +
+        "\n🪲 Жуков (Lootbug): " + stats.lootbugs +
+        "\n🎁 Подарков (Freebies): " + stats.freebies +
+        "\n\n--- За всё время ---" +
+        "\n⏱ Всего времени: " + formatDuration(lifetimeStats.totalMs / 1000) +
+        "\n💣 Всего этажей: " + lifetimeStats.farmThrows +
+        "\n⚡ Всего Зарядок: " + lifetimeStats.chargeCycles +
+        "\n🪲 Всего жуков: " + lifetimeStats.lootbugs +
+        "\n🎁 Всего подарков: " + lifetimeStats.freebies;
+}
+
 function openStatsAndResetMenu() {
     while (true) {
         let choice = dialogs.select("📊 Статистика и Сброс", [
-            "📈 Сводка текущей сессии\n   ↳ " + formatDuration(stats.activeMs / 1000) + " | 💣" + stats.farmThrows + " ⚡" + stats.chargeCycles + " 🪲" + stats.lootbugs + " 🎁" + stats.freebies,
-            "🔄 Обнулить счётчики сессии\n   ↳ Сбросить таймер, этажи, циклы, жуков и подарки",
+            "📈 Сводка (Сессия + За всё время)\n   ↳ Сессия: " + formatDuration(stats.activeMs / 1000) + " | Всего: " + formatDuration(lifetimeStats.totalMs / 1000),
+            "🔄 Обнулить счётчики сессии\n   ↳ Сбросить только текущую сессию (общая сохранится)",
+            "🗑 Обнулить общую статистику за всё время\n   ↳ Полностью очистит накопительные счётчики",
             "♻ Сбросить настройки активного профиля\n   ↳ Вернёт значения по умолчанию только для «" + activeProfile.name + "»",
             "⬅ Назад"
         ]);
-        if (choice === -1 || choice === 3) break;
+        if (choice === -1 || choice === 4) break;
 
         if (choice === 0) {
-            dialogs.alert("Сводка сессии",
-                "Активный профиль: " + activeProfile.name +
-                "\nВремя работы: " + formatDuration(stats.activeMs / 1000) +
-                "\nЭтажей в Фарме: " + stats.farmThrows +
-                "\nЦиклов Зарядки: " + stats.chargeCycles +
-                "\nЖуков (Lootbug): " + stats.lootbugs +
-                "\nПодарков (Freebies): " + stats.freebies);
+            dialogs.alert("Сводка статистики", buildStatsReportText());
         } else if (choice === 1) {
             stats.activeMs = 0;
             stats.farmThrows = 0;
@@ -850,9 +975,17 @@ function openStatsAndResetMenu() {
             stats.lootbugs = 0;
             stats.freebies = 0;
             autoFarmElapsedMs = 0;
+            sleepElapsedMs = 0;
             updateTelemetryUI();
-            toast("Статистика обнулена");
+            toast("Статистика сессии обнулена");
         } else if (choice === 2) {
+            if (dialogs.confirm("Точно сбросить общую статистику за всё время?")) {
+                lifetimeStats = loadLifetimeStats();
+                for (let k in DEFAULT_LIFETIME) lifetimeStats[k] = 0;
+                saveLifetimeStats();
+                toast("Общая статистика очищена");
+            }
+        } else if (choice === 3) {
             if (dialogs.confirm("Сбросить настройки профиля «" + activeProfile.name + "» по умолчанию?")) {
                 config = cloneSettings({});
                 syncConfigToActiveProfile();
@@ -866,23 +999,25 @@ function openStatsAndResetMenu() {
 
 function openSettingsRoot() {
     while (true) {
-        let choice = dialogs.select("⚙ Настройки (v 2.1)", [
+        let choice = dialogs.select("⚙ Настройки (v 2.2)", [
             "🎛 Профили (активен: " + activeProfile.name + ")\n   ↳ Выбор, создание и редактирование пресетов",
             "💣 Фарм и Зарядка\n   ↳ Цель Cherry, повторы, выстрелы, магнит, задержки",
             "🔄 Авто-цикл (Фарм ⇄ Зарядка)\n   ↳ Время фарма в минутах и число циклов зарядки",
             "👁 Умные функции (Жуки и Freebies)\n   ↳ Авто-сбор подарков и охота на жуков",
-            "🌑 Защита OLED и Безопасность\n   ↳ Чёрная шторка, яркость 1/255, автопауза вне игры",
-            "📊 Статистика и Сброс\n   ↳ Сводка сессии и сброс параметров",
+            "🌑 OLED и Интерфейс\n   ↳ Чёрная шторка, яркость 1/255, авто-пилюля при старте",
+            "🛡 Watchdog, Батарея и Сон\n   ↳ Анти-застревание, Battery Guard, таймер сна, защита вне игры",
+            "📊 Статистика и Сброс\n   ↳ Сводка за сессию и за всё время, сброс параметров",
             "✅ Закрыть настройки"
         ]);
-        if (choice === -1 || choice === 6) break;
+        if (choice === -1 || choice === 7) break;
 
         if (choice === 0) openProfilesMenu();
         else if (choice === 1) openFarmChargeSettings();
         else if (choice === 2) openAutoCycleSettings();
         else if (choice === 3) openSmartVisionSettings();
-        else if (choice === 4) openOledSafetySettings();
-        else if (choice === 5) openStatsAndResetMenu();
+        else if (choice === 4) openOledUiSettings();
+        else if (choice === 5) openWatchdogBatterySleepSettings();
+        else if (choice === 6) openStatsAndResetMenu();
     }
 }
 
@@ -897,13 +1032,26 @@ window.btnSettings.click(() => {
 });
 
 function closeAllAndExit() {
+    saveLifetimeStats();
     restoreScreen();
     try { curtain.close(); } catch (e) {}
     try { window.close(); } catch (e) {}
     exit();
 }
 
-window.btnExit.click(closeAllAndExit);
+window.btnExit.click(() => {
+    setPauseState(true);
+    threads.start(function() {
+        if (stats.activeMs > 5000) {
+            if (dialogs.confirm("Итоги сессии — Выйти?", buildStatsReportText() + "\n\nЗакрыть автокликер?")) {
+                closeAllAndExit();
+            }
+        } else {
+            closeAllAndExit();
+        }
+    });
+});
+
 events.observeKey();
 events.onKeyDown("volume_down", closeAllAndExit);
 
@@ -1025,6 +1173,114 @@ function ensureFireMode(targetMode, ignorePause) {
     });
 }
 
+// --- Watchdog: поиск любого красного крестика X ---
+function isCloseXPatternAt(img, cx, cy) {
+    if (!isWhitePixel(images.pixel(img, cx, cy))) return false;
+    // Отсекаем иконку меню "≡", где белые полосы идут вертикально/по краям центра
+    if (isWhitePixel(images.pixel(img, cx, cy - 18)) ||
+        isWhitePixel(images.pixel(img, cx - 18, cy)) ||
+        isWhitePixel(images.pixel(img, cx + 18, cy))) {
+        return false;
+    }
+    return isWhitePixel(images.pixel(img, cx - 15, cy - 15)) &&
+           isWhitePixel(images.pixel(img, cx + 15, cy - 15)) &&
+           isWhitePixel(images.pixel(img, cx - 15, cy + 15)) &&
+           isWhitePixel(images.pixel(img, cx + 15, cy + 15)) &&
+           isRedButtonPixel(images.pixel(img, cx, cy - 28)) &&
+           isRedButtonPixel(images.pixel(img, cx, cy + 28)) &&
+           isRedButtonPixel(images.pixel(img, cx - 32, cy)) &&
+           isRedButtonPixel(images.pixel(img, cx + 32, cy));
+}
+
+function findAnyCloseX(img) {
+    if (!img) return null;
+    let quickSpots = [
+        COORDS.shopCloseX,
+        COORDS.lootbugCloseBotX,
+        COORDS.lootbugCloseTopX,
+        { x: 720, y: 2944 },
+        { x: 720, y: 2964 },
+        { x: 1237, y: 693 }
+    ];
+    for (let i = 0; i < quickSpots.length; i++) {
+        let p = quickSpots[i];
+        if (isCloseXPatternAt(img, p.x, p.y)) return p;
+    }
+    for (let y = 360; y <= 3030; y += 8) {
+        for (let x = 60; x <= 1380; x += 8) {
+            if (x >= 950 && y >= 2580) continue; // Не трогаем панель огня
+            if (isCloseXPatternAt(img, x, y)) {
+                return { x: x, y: y };
+            }
+        }
+    }
+    return null;
+}
+
+function checkWatchdog() {
+    if (!config.watchdogEnabled || isPaused) return true;
+
+    let img = captureCleanScreen();
+    if (!img) return true;
+
+    if (isBombTabOpen(img)) {
+        watchdogMissCount = 0;
+        return true;
+    }
+
+    // Панель бомб не найдена — пробуем корректно восстановить
+    return withCurtainHidden(function() {
+        let curImg = safeCapture();
+        if (!curImg || isBombTabOpen(curImg)) {
+            watchdogMissCount = 0;
+            return true;
+        }
+
+        if (isLootbugPopupOpen(curImg)) {
+            handleOpenLootbugPopup();
+            watchdogMissCount = 0;
+            return true;
+        }
+
+        if (isShopOpen(curImg)) {
+            safeClick(COORDS.shopCloseX);
+            sleep(380);
+            watchdogMissCount = 0;
+            return true;
+        }
+
+        let xBtn = findAnyCloseX(curImg);
+        if (xBtn) {
+            toast("🛡 Watchdog: закрываю случайное окно");
+            safeClick(xBtn);
+            sleep(420);
+            curImg = safeCapture();
+            if (isBombTabOpen(curImg)) {
+                watchdogMissCount = 0;
+                return true;
+            }
+        } else {
+            // Возможно, просто свернулась вкладка бомб
+            safeClick(COORDS.tabBombs);
+            sleep(350);
+            curImg = safeCapture();
+            if (isBombTabOpen(curImg)) {
+                watchdogMissCount = 0;
+                return true;
+            }
+        }
+
+        watchdogMissCount++;
+        if (watchdogMissCount >= config.watchdogMaxRetries) {
+            setPauseState(true);
+            try { device.vibrate(350); } catch (e) {}
+            toast("🛡 Watchdog: экран бомб не найден — автопауза!");
+            return false;
+        }
+        return false;
+    });
+}
+
 // --- Окно жука (Lootbug) ---
 function isLootbugPopupOpen(img) {
     if (!img) return false;
@@ -1058,6 +1314,7 @@ function handleOpenLootbugPopup() {
             sleep(280);
         }
         stats.lootbugs++;
+        lifetimeStats.lootbugs++;
         updateTelemetryUI();
         toast("🪲 Жук обработан!");
         return true;
@@ -1156,6 +1413,7 @@ function checkAndClaimFreebies() {
             sleep(480);
             claimed = true;
             stats.freebies++;
+            lifetimeStats.freebies++;
             updateTelemetryUI();
             toast("🎁 Freebie Pack забран!");
         }
@@ -1235,6 +1493,7 @@ function useMagnetAndReturn() {
 
 function runFarmStep() {
     if (Date.now() - lastFireSyncCheck > 8000) {
+        if (!checkWatchdog()) return;
         ensureFireMode("SLOW", false);
     }
     if (isPaused) return;
@@ -1251,10 +1510,12 @@ function runFarmStep() {
     if (!safeClick(COORDS.actionButton)) return;
 
     stats.farmThrows++;
+    lifetimeStats.farmThrows++;
     sleep(config.floorRespawnDelay + random(0, 40));
 }
 
 function runChargeCycle() {
+    if (!checkWatchdog()) return;
     ensureFireMode("ALL", false);
     if (isPaused || !isChargeActiveNow()) return;
 
@@ -1273,6 +1534,7 @@ function runChargeCycle() {
     useMagnetAndReturn();
     if (!isPaused) {
         stats.chargeCycles++;
+        lifetimeStats.chargeCycles++;
     }
     sleep(200 + random(0, 50));
 }
@@ -1289,8 +1551,38 @@ threads.start(function() {
 
         if (!isPaused) {
             stats.activeMs += delta;
+            lifetimeStats.totalMs += delta;
+
             if (currentMode === "AUTO" && autoPhase === "FARM") {
                 autoFarmElapsedMs += delta;
+            }
+
+            // Проверка Таймера сна
+            if (config.sleepTimerMinutes > 0) {
+                sleepElapsedMs += delta;
+                if (sleepElapsedMs >= config.sleepTimerMinutes * 60 * 1000) {
+                    sleepElapsedMs = 0;
+                    setPauseState(true);
+                    try { device.vibrate(400); } catch (e) {}
+                    toast("🌙 Таймер сна: фарм завершён (" + config.sleepTimerMinutes + " мин)");
+                    updateTelemetryUI();
+                    continue;
+                }
+            }
+
+            // Проверка Battery Guard
+            if (isBatteryLowOnBattery()) {
+                setPauseState(true);
+                try { device.vibrate(400); } catch (e) {}
+                toast("🔋 Battery Guard: заряд ≤ " + config.batteryMinPercent + "% — автопауза!");
+                updateTelemetryUI();
+                continue;
+            }
+
+            // Периодическое сохранение общей статистики (раз в 30 сек)
+            if (now - lastLifetimeSaveMs >= 30000) {
+                saveLifetimeStats();
+                lastLifetimeSaveMs = now;
             }
         }
         updateTelemetryUI();
