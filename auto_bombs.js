@@ -23,7 +23,7 @@ const COORDS = {
     infinityBomb: { x: 954, y: 2505 },    // Infinity Bomb (6-я во 2-м ряду)
 
     // Инвентарь
-    chargeMagnet: { x: 800, y: 2365 },   // Charge Magnet (5-й в 3-м ряду)
+    chargeMagnet: { x: 800, y: 2365 },    // Charge Magnet (ваши точные координаты)
 
     // Общая кнопка действия (Fire / Use)
     actionButton: { x: 1035, y: 2802 }
@@ -52,9 +52,10 @@ function restoreScreen() {
 
 dimScreen();
 
-// Плавающее меню управления
+// Перетаскиваемое плавающее меню управления
 let window = floaty.window(
     <vertical bg="#CC1E1E1E" padding="6dp">
+        <text id="dragHandle" text="⠿ Перетащить" textSize="10sp" textColor="#BDBDBD" gravity="center" w="95dp" h="22dp" marginBottom="4dp"/>
         <button id="btnToggle" text="⏸ Пауза" textSize="11sp" textColor="#FFFFFF" bg="#2E7D32" w="95dp" h="34dp" marginBottom="4dp"/>
         <button id="btnMode" text="💣 Фарм" textSize="11sp" textColor="#FFFFFF" bg="#1565C0" w="95dp" h="34dp" marginBottom="4dp"/>
         <button id="btnExit" text="✖ Выход" textSize="11sp" textColor="#FFFFFF" bg="#C62828" w="95dp" h="34dp"/>
@@ -62,6 +63,28 @@ let window = floaty.window(
 );
 
 window.setPosition(20, 420);
+
+// Логика перетаскивания окна за верхнюю панель
+let x = 0, y = 0;
+let windowX = 0, windowY = 0;
+
+window.dragHandle.setOnTouchListener(function(view, event) {
+    switch (event.getAction()) {
+        case event.ACTION_DOWN:
+            x = event.getRawX();
+            y = event.getRawY();
+            windowX = window.getX();
+            windowY = window.getY();
+            return true;
+        case event.ACTION_MOVE:
+            window.setPosition(
+                windowX + (event.getRawX() - x),
+                windowY + (event.getRawY() - y)
+            );
+            return true;
+    }
+    return true;
+});
 
 window.btnToggle.click(() => {
     isPaused = !isPaused;
@@ -127,6 +150,12 @@ function fireBomb(bombCoord, times) {
     }
 }
 
+function dropGemAndInfinity() {
+    fireBomb(COORDS.gemBomb, SHOTS_PER_BOMB);
+    if (isPaused || currentMode !== "CHALLENGE") return;
+    fireBomb(COORDS.infinityBomb, SHOTS_PER_BOMB);
+}
+
 function useMagnetAndReturn() {
     if (isPaused || currentMode !== "CHALLENGE") return;
     // Нажимаем на мороженое (открываем инвентарь)
@@ -171,21 +200,21 @@ threads.start(function() {
 
             sleep(FLOOR_RESPAWN_DELAY + random(0, 40));
         } else {
-            // 1. Выкидываем все Gem Bomb
-            fireBomb(COORDS.gemBomb, SHOTS_PER_BOMB);
+            // 1. Выкидываем Gem и Infinity в начале цикла
+            dropGemAndInfinity();
             if (isPaused || currentMode !== "CHALLENGE") continue;
 
-            // 2. Выкидываем все Infinity Bomb
-            fireBomb(COORDS.infinityBomb, SHOTS_PER_BOMB);
-            if (isPaused || currentMode !== "CHALLENGE") continue;
-
-            // 3. Повторяем 5 раз: Cherry -> Battery -> D20
+            // 2. Повторяем 5 раз: Cherry -> Battery -> D20
             for (let r = 0; r < COMBO_REPEATS; r++) {
                 if (isPaused || currentMode !== "CHALLENGE") break;
                 fireBomb(COORDS.cherryBomb, SHOTS_PER_BOMB);
                 fireBomb(COORDS.batteryBomb, SHOTS_PER_BOMB);
                 fireBomb(COORDS.d20Bomb, SHOTS_PER_BOMB);
             }
+            if (isPaused || currentMode !== "CHALLENGE") continue;
+
+            // 3. Ещё раз выкидываем накопившиеся Gem и Infinity перед походом в инвентарь
+            dropGemAndInfinity();
             if (isPaused || currentMode !== "CHALLENGE") continue;
 
             // 4. Заходим в мороженое, используем Charge Magnet и возвращаемся в бомбы
