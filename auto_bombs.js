@@ -5,13 +5,13 @@ const COMBO_REPEATS = 5;    // Сколько раз повторять связ
 const MAGNET_CLICKS = 1;    // Сколько Charge Magnet прожимать за один заход в инвентарь
 const SHOTS_PER_BOMB = 1;   // Ставьте 1 для режима "Fire All" (сброс всех зарядов за клик)
 
-// === КООРДИНАТЫ (Pixel 7 Pro) ===
+// === ТОЧНЫЕ КООРДИНАТЫ (Pixel 7 Pro) ===
 const COORDS = {
     // Боковые иконки переключения (справа)
-    tabBombs: { x: 1185, y: 2600 },       // Иконка бомбы (над мороженым)
-    tabItems: { x: 1185, y: 2805 },       // Иконка мороженого (инвентарь)
+    tabBombs: { x: 1291, y: 2595 },       // Иконка бомбы (над мороженым)
+    tabItems: { x: 1291, y: 2792 },       // Иконка мороженого (инвентарь)
 
-    // Режим Фарма (2-й ряд)
+    // Режим Фарма (2-й ряд бомб)
     bombOfPlenty: { x: 497, y: 2502 },    // Бомба изобилия (3-я во 2-м ряду)
     transmuterBomb: { x: 1106, y: 2514 }, // Трансмутационная бомба (7-я во 2-м ряду)
 
@@ -23,7 +23,7 @@ const COORDS = {
     infinityBomb: { x: 954, y: 2505 },    // Infinity Bomb (6-я во 2-м ряду)
 
     // Инвентарь
-    chargeMagnet: { x: 1050, y: 2515 },   // Charge Magnet (7-й в 4-м ряду)
+    chargeMagnet: { x: 800, y: 2365 },   // Charge Magnet (5-й в 3-м ряду)
 
     // Общая кнопка действия (Fire / Use)
     actionButton: { x: 1035, y: 2802 }
@@ -171,11 +171,11 @@ threads.start(function() {
 
             sleep(FLOOR_RESPAWN_DELAY + random(0, 40));
         } else {
-            // 1. Выкидываем Gem Bomb
+            // 1. Выкидываем все Gem Bomb
             fireBomb(COORDS.gemBomb, SHOTS_PER_BOMB);
             if (isPaused || currentMode !== "CHALLENGE") continue;
 
-            // 2. Выкидываем Infinity Bomb
+            // 2. Выкидываем все Infinity Bomb
             fireBomb(COORDS.infinityBomb, SHOTS_PER_BOMB);
             if (isPaused || currentMode !== "CHALLENGE") continue;
 
