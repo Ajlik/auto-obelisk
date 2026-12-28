@@ -48,3 +48,7 @@
 - Калибровка устройств хранится отдельно в storages ("iom_device_cal_v30") по модели и разрешению.
 - Эксклюзивные фишки владельца класть в auto_bombs/private/owner.js (не включать в публичный архив и build_single.js).
 - Для сборки одного публичного файла запускать build_single.js прямо из папки проекта в AutoJs6 → dist/auto_bombs_v3.0_public.js.
+
+Обновление для v 3.0.1:
+- Меню настроек (src/menus.js) теперь рисуется нативной тёмной карточкой (floaty.rawWindow + Android View API) без system dialogs.select; для ввода чисел/текста карточка временно скрывается.
+- Все модули main.js, vision.js, runners.js, engine.js, device.js, calibration.js, screen.js, debug.js, storage.js и build_single.js совместимы без изменений.

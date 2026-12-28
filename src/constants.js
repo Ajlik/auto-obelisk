@@ -1,6 +1,6 @@
 // Константы, эталонные координаты (Pixel 7 Pro 1440x3120) с якорями и настройки
 
-const APP_VERSION = "v 3.0";
+const APP_VERSION = "v 3.0.1";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DEVICE_CAL_STORAGE = "iom_device_cal_v30";
@@ -39,7 +39,6 @@ const BASE_COORDS = {
     eventSeasonalToggle: { x: 1220, y: 647,  anchor: "TOP"    }
 };
 
-// Простая карта {x, y} для обратной совместимости
 const COORDS = {};
 for (let k in BASE_COORDS) {
     COORDS[k] = { x: BASE_COORDS[k].x, y: BASE_COORDS[k].y };

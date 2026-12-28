@@ -1,6 +1,10 @@
-// Вспомогательные функции: рандомизация, форматирование, UI-флаги
+// Вспомогательные функции: рандомизация, форматирование, UI-хэлперы
 
 const C = require("./constants.js");
+
+function dp(val) {
+    return Math.round(val * C.DENSITY);
+}
 
 function randTri(minVal, maxVal, modeVal) {
     if (maxVal <= minVal) return minVal;
@@ -47,11 +51,24 @@ function formatMMSS(secFloat) {
     return (m < 10 ? "0" + m : m) + ":" + (sec < 10 ? "0" + sec : sec);
 }
 
-function setRoundedBg(view, colorHex, radiusDp, strokeHex) {
+function getBatteryInfo() {
+    try {
+        let pct = device.getBattery();
+        let chg = device.isCharging();
+        return { pct: (pct >= 0 ? Math.round(pct) : -1), charging: !!chg, known: pct >= 0 };
+    } catch (e) {
+        return { pct: -1, charging: false, known: false };
+    }
+}
+
+function setRoundedBg(view, colorHex, radiusDp, strokeHex, strokeDp) {
     let gd = new android.graphics.drawable.GradientDrawable();
     gd.setColor(colors.parseColor(colorHex));
     gd.setCornerRadius((radiusDp || 10) * C.DENSITY);
-    if (strokeHex) gd.setStroke(Math.round(C.DENSITY), colors.parseColor(strokeHex));
+    if (strokeHex) {
+        let sw = Math.max(1, Math.round((strokeDp || 1) * C.DENSITY));
+        gd.setStroke(sw, colors.parseColor(strokeHex));
+    }
     view.setBackground(gd);
 }
 
@@ -79,10 +96,12 @@ function applyFullscreenWindowFlags(view) {
 }
 
 module.exports = {
+    dp: dp,
     randTri: randTri,
     createHumanizer: createHumanizer,
     formatDuration: formatDuration,
     formatMMSS: formatMMSS,
+    getBatteryInfo: getBatteryInfo,
     setRoundedBg: setRoundedBg,
     applyFullscreenWindowFlags: applyFullscreenWindowFlags
 };
