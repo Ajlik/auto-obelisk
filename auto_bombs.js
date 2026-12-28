@@ -1,4 +1,4 @@
-// авто бомбы v 2.5 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.5.1 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И ГЛОБАЛЬНОЕ СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.5";
+const APP_VERSION = "v 2.5.1";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -21,7 +21,7 @@ const COORDS = {
     tabItems:            { x: 1291, y: 2792 },
     fireModeToggle:      { x: 1074, y: 2670 },
     actionButton:        { x: 1035, y: 2802 },
-    mineCenter:          { x: 720,  y: 1280 }, // Центр поля для добивания киркой
+    mineCenter:          { x: 720,  y: 1280 },
     // Бомбы и предметы
     bombOfPlenty:        { x: 497,  y: 2502 },
     transmuterBomb:      { x: 1106, y: 2514 },
@@ -52,9 +52,10 @@ const DEFAULT_SETTINGS = {
     shotsPerBomb: 1,
     floorRespawnDelay: 400,
     clickDelay: 110,
-    farmFinishOresEnabled: true,      // v 2.5: проверять и добивать выжившую руду киркой
-    farmFinishMaxSec: 5,              // v 2.5: лимит добивания на этаж (сек)
-    farmFinishTapDelayMs: 55,         // v 2.5: интервал ударов киркой (мс)
+    farmFinishOresEnabled: true,      // Добивать выжившую руду киркой
+    farmFinishMaxSec: 5,              // Лимит добивания на этаж (сек)
+    farmFinishTapDelayMs: 50,         // Пауза между ударами кирки (мс)
+    farmFinishBurstTaps: 2,           // v 2.5.1: ударов за одну серию до перепроверки (1–5)
     autoFarmMinutes: 15,
     autoChargeCycles: 1,
     autoFreebiesEnabled: true,
@@ -350,7 +351,7 @@ const Hud = (function() {
         <vertical id="rootBox" padding="8dp">
             <vertical id="panelExpanded" w="142dp">
                 <horizontal gravity="center_vertical" marginBottom="6dp">
-                    <text id="dragHandle" text="⠿ v 2.5" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
+                    <text id="dragHandle" text="⠿ v 2.5.1" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
                     <button id="btnCurtain" text="🌑" textSize="11sp" textColor="#FFFFFF" w="28dp" h="24dp" padding="0dp" marginRight="4dp"/>
                     <button id="btnCollapse" text="➖" textSize="10sp" textColor="#E2E8F0" w="28dp" h="24dp" padding="0dp"/>
                 </horizontal>
@@ -590,16 +591,50 @@ const Vision = (function() {
         return "UNKNOWN";
     }
 
-    // v 2.5: проверка выживших руд по фиолетовым вихрям Transmuter / Plenty на игровом поле
-    function hasSurvivingOres(img) {
-        if (!img) return false;
-        let purpleHits = 0;
+    function isPurplePortalPixel(c) {
+        let r = colors.red(c), g = colors.green(c), b = colors.blue(c);
+        return b > 215 && r > 125 && g < 145 && (b - g) > 75;
+    }
+
+    // v 2.5.1: запоминает координаты руд ТОЛЬКО текущего этажа (чтобы не прыгать на следующий этаж)
+    function findSurvivingOreTargets(img) {
+        if (!img) return [];
+        let targets = [];
         for (let y = 620; y <= 2040; y += 16) {
             for (let x = 240; x <= 1200; x += 16) {
-                let c = images.pixel(img, x, y);
-                let r = colors.red(c), g = colors.green(c), b = colors.blue(c);
-                if (b > 215 && r > 125 && g < 145 && (b - g) > 75) {
-                    if (++purpleHits >= 8) return true;
+                if (isPurplePortalPixel(images.pixel(img, x, y))) {
+                    let merged = false;
+                    for (let i = 0; i < targets.length; i++) {
+                        let dx = x - targets[i].x, dy = y - targets[i].y;
+                        if (dx * dx + dy * dy <= 22500) { // радиус 150px
+                            targets[i].hits++;
+                            merged = true;
+                            break;
+                        }
+                    }
+                    if (!merged) {
+                        targets.push({ x: x, y: y, hits: 1 });
+                    }
+                }
+            }
+        }
+        let valid = [];
+        for (let i = 0; i < targets.length; i++) {
+            if (targets[i].hits >= 3) valid.push(targets[i]);
+        }
+        return valid;
+    }
+
+    // Проверяет, осталась ли руда/метка в конкретной точке текущего этажа
+    function isOreTargetAlive(img, cx, cy) {
+        if (!img) return false;
+        let x1 = Math.max(200, cx - 80), x2 = Math.min(1240, cx + 80);
+        let y1 = Math.max(580, cy - 80), y2 = Math.min(2080, cy + 80);
+        let hits = 0;
+        for (let y = y1; y <= y2; y += 16) {
+            for (let x = x1; x <= x2; x += 16) {
+                if (isPurplePortalPixel(images.pixel(img, x, y))) {
+                    if (++hits >= 3) return true;
                 }
             }
         }
@@ -743,7 +778,8 @@ const Vision = (function() {
     return {
         isBombTabOpen: isBombTabOpen,
         detectFireMode: detectFireMode,
-        hasSurvivingOres: hasSurvivingOres,
+        findSurvivingOreTargets: findSurvivingOreTargets,
+        isOreTargetAlive: isOreTargetAlive,
         isEventOpen: isEventOpen,
         isEventFightOpen: isEventFightOpen,
         isEventSeasonalExpanded: isEventSeasonalExpanded,
@@ -939,31 +975,41 @@ const Runners = (function() {
         return true;
     }
 
-    // v 2.5: проверка и добивание выживших руд киркой по центру (со снятием шторки)
+    // v 2.5.1: добивание ТОЛЬКО зафиксированных целей текущего этажа
     function finishSurvivingOres() {
         if (!config.farmFinishOresEnabled || state.isPaused) return;
 
         Screen.withCurtainHidden(function(rawCapture) {
+            let img0 = rawCapture();
+            let targets = Vision.findSurvivingOreTargets(img0);
+            if (!targets.length) return; // Этаж уже чистый
+
+            state.stats.farmFinished++;
+            lifetimeStats.farmFinished++;
+
             let startMs = Date.now();
             let maxMs = Math.max(1, config.farmFinishMaxSec) * 1000;
-            let counted = false;
+            let burst = Math.max(1, config.farmFinishBurstTaps);
 
-            while (!state.isPaused && (Date.now() - startMs < maxMs)) {
-                let img = rawCapture();
-                if (!img || !Vision.hasSurvivingOres(img)) break;
-
-                if (!counted) {
-                    counted = true;
-                    state.stats.farmFinished++;
-                    lifetimeStats.farmFinished++;
-                }
-
-                for (let k = 0; k < 5 && !state.isPaused; k++) {
+            while (!state.isPaused && targets.length > 0 && (Date.now() - startMs < maxMs)) {
+                for (let k = 0; k < burst && !state.isPaused; k++) {
                     if (!Engine.isGameForeground(true)) return;
                     click(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25));
-                    sleep(config.farmFinishTapDelayMs + random(0, 15));
+                    sleep(config.farmFinishTapDelayMs + random(0, 12));
                 }
-                sleep(110);
+
+                sleep(95);
+                let img = rawCapture();
+                if (!img) break;
+
+                // Проверяем только исходные точки текущего этажа
+                let remaining = [];
+                for (let i = 0; i < targets.length; i++) {
+                    if (Vision.isOreTargetAlive(img, targets[i].x, targets[i].y)) {
+                        remaining.push(targets[i]);
+                    }
+                }
+                targets = remaining;
             }
         });
     }
@@ -998,7 +1044,6 @@ const Runners = (function() {
         lifetimeStats.farmThrows++;
         sleep(config.floorRespawnDelay + random(0, 40));
 
-        // Добиваем оставшуюся руду киркой, если бомбы не снесли весь этаж
         finishSurvivingOres();
     }
 
@@ -1416,7 +1461,8 @@ const Menus = (function() {
             } else if (c === 2) {
                 while (true) {
                     let s = dialogs.select("💣 Фарм и Зарядка", [
-                        "⛏ Добивать руду киркой: " + (config.farmFinishOresEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Проверяет выжившую руду и бьёт в центр поля",
+                        "⛏ Добивать руду киркой: " + (config.farmFinishOresEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Проверяет цели этажа и бьёт киркой в центр",
+                        "👆 Ударов за серию: " + config.farmFinishBurstTaps + " шт.\n   ↳ Сколько раз бить до перепроверки (1–2 точнее всего)",
                         "⏱ Лимит добивания киркой: " + config.farmFinishMaxSec + " сек\n   ↳ Макс. секунд на один этаж (чтобы не зависнуть)",
                         "⚡ Пауза ударов кирки: " + config.farmFinishTapDelayMs + " мс\n   ↳ Скорость тапов киркой в центр (мин. 30 мс)",
                         "🍒 Цель Cherry: " + cherryLabel() + "\n   ↳ Какую бомбу усиливать зарядом Cherry",
@@ -1427,18 +1473,19 @@ const Menus = (function() {
                         "⚡ Задержка кликов: " + config.clickDelay + " мс\n   ↳ Пауза между тапами по бомбам (мин. 40 мс)",
                         "⬅ Назад"
                     ]);
-                    if (s === -1 || s === 9) break;
+                    if (s === -1 || s === 10) break;
                     if (s === 0) toggleKey("farmFinishOresEnabled");
-                    else if (s === 1) promptInt("Максимум секунд добивания на этаж:", "farmFinishMaxSec", 1, 30);
-                    else if (s === 2) promptInt("Пауза между ударами кирки (мс):", "farmFinishTapDelayMs", 30, 300);
-                    else if (s === 3) {
+                    else if (s === 1) promptInt("Ударов киркой за одну серию (1–5):", "farmFinishBurstTaps", 1, 5);
+                    else if (s === 2) promptInt("Максимум секунд добивания на этаж:", "farmFinishMaxSec", 1, 30);
+                    else if (s === 3) promptInt("Пауза между ударами кирки (мс):", "farmFinishTapDelayMs", 30, 300);
+                    else if (s === 4) {
                         let t = ["BATTERY", "GEM", "D20"], tc = dialogs.select("Цель для Cherry", ["🔋 Battery", "💎 Gem", "🎲 D20"]);
                         if (tc >= 0) { config.cherryTarget = t[tc]; Storage.syncActiveConfig(); }
-                    } else if (s === 4) promptInt("Повторов комбо в Зарядке:", "comboRepeats", 1);
-                    else if (s === 5) promptInt("Выстрелов на одну бомбу:", "shotsPerBomb", 1);
-                    else if (s === 6) promptInt("Кликов по Charge Magnet:", "magnetClicks", 1);
-                    else if (s === 7) promptInt("Пауза этажа в мс:", "floorRespawnDelay", 0);
-                    else if (s === 8) promptInt("Задержка между кликами (мс):", "clickDelay", 40);
+                    } else if (s === 5) promptInt("Повторов комбо в Зарядке:", "comboRepeats", 1);
+                    else if (s === 6) promptInt("Выстрелов на одну бомбу:", "shotsPerBomb", 1);
+                    else if (s === 7) promptInt("Кликов по Charge Magnet:", "magnetClicks", 1);
+                    else if (s === 8) promptInt("Пауза этажа в мс:", "floorRespawnDelay", 0);
+                    else if (s === 9) promptInt("Задержка между кликами (мс):", "clickDelay", 40);
                 }
             } else if (c === 3) {
                 while (true) {
