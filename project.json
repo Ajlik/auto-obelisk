@@ -1,8 +1,8 @@
 {
   "assets": [],
   "build": {
-    "build_id": "300",
-    "build_number": 300,
+    "build_id": "301",
+    "build_number": 301,
     "build_time": 1766284800000,
     "release": false
   },
@@ -13,7 +13,12 @@
     "displaySplash": false,
     "hideLogs": false,
     "splashText": "",
-    "stableMode": false
+    "stableMode": false,
+    "launcherVisible": true,
+    "logShortcutVisible": false,
+    "runOnBoot": false,
+    "settingsShortcutVisible": false,
+    "requiresSharedStorage": false
   },
   "main": "main.js",
   "name": "auto_bombs",
@@ -23,6 +28,29 @@
   },
   "packageName": "com.autobombs.iom",
   "scripts": {},
-  "versionCode": 300,
-  "versionName": "3.0.0"
+  "versionCode": 301,
+  "versionName": "3.0.1",
+  "abis": [
+    "arm64-v8a"
+  ],
+  "excludeDirs": [
+    "build"
+  ],
+  "libs": [],
+  "permissions": [
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+    "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+    "android.permission.INTERNET",
+    "android.permission.MANAGE_EXTERNAL_STORAGE",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.READ_EXTERNAL_STORAGE",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+    "android.permission.SYSTEM_ALERT_WINDOW",
+    "android.permission.WAKE_LOCK",
+    "android.permission.WRITE_EXTERNAL_STORAGE"
+  ],
+  "signatureScheme": "V1 + V2"
 }

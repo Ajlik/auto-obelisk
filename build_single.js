@@ -1,5 +1,4 @@
 // Сборщик модульного проекта auto_bombs в один автономный JS-файл (без папки private/)
-// Запускать прямо из AutoJs6 внутри папки /storage/emulated/0/Download/скрипты/auto_bombs/
 
 const MODULES = [
     "./src/constants.js",
@@ -7,6 +6,7 @@ const MODULES = [
     "./src/utils.js",
     "./src/device.js",
     "./src/storage.js",
+    "./src/backup.js",
     "./src/debug.js",
     "./src/screen.js",
     "./src/hud.js",
@@ -50,7 +50,7 @@ let distDir = files.join(root, "dist");
 files.ensureDir(distDir + "/");
 
 let chunks = [];
-chunks.push("// авто бомбы v 3.0 — единый публичный файл (собран build_single.js без private/)");
+chunks.push("// авто бомбы v 3.1.0 — единый публичный файл (собран build_single.js без private/)");
 chunks.push("var __modules = {};");
 chunks.push("var __cache = {};");
 chunks.push("function __require(id) {");
@@ -70,20 +70,18 @@ for (let i = 0; i < MODULES.length; i++) {
         toast("Не найден файл: " + id);
         exit();
     }
-    let src = files.read(fullPath);
-    src = rewriteRequires(src, id);
+    let src = rewriteRequires(files.read(fullPath), id);
     chunks.push('__modules["' + id + '"] = function(module, exports, require) {');
     chunks.push(src);
     chunks.push("};");
     chunks.push("");
 }
 
-let mainPath = files.join(root, "main.js");
-let mainSrc = rewriteRequires(files.read(mainPath), "./main.js");
+let mainSrc = rewriteRequires(files.read(files.join(root, "main.js")), "./main.js");
 chunks.push("// === ENTRY: main.js ===");
 chunks.push(mainSrc);
 
-let outPath = files.join(distDir, "auto_bombs_v3.0_public.js");
+let outPath = files.join(distDir, "auto_bombs_v3.1.0_public.js");
 files.write(outPath, chunks.join("\n"));
 toast("Собрано: " + outPath);
 console.log("Single-file public build saved to:", outPath);

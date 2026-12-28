@@ -52,3 +52,10 @@
 Обновление для v 3.0.1:
 - Меню настроек (src/menus.js) теперь рисуется нативной тёмной карточкой (floaty.rawWindow + Android View API) без system dialogs.select; для ввода чисел/текста карточка временно скрывается.
 - Все модули main.js, vision.js, runners.js, engine.js, device.js, calibration.js, screen.js, debug.js, storage.js и build_single.js совместимы без изменений.
+
+Обновление для v 3.1.0:
+- Rainbow Floor определяется по распределению насыщенных HSV-цветов радужных звёзд в области шахты (без привязки к кнопкам дронов; диапазон 226–339° порталов Void исключён).
+- Тост-уведомления о петах слева автоисчезают без крестика X; Notices Inbox сохраняет только неизвестные окна, закрываемые Watchdog через findAnyCloseX.
+- Freebie Pack проверяется двухфазно: 220с (3:40) после Claim, 30с при ожидании.
+- Для чтения Floor XX и Level XXX в private/vision_ext.js используется встроенный в AutoJs6 OCR (при его отсутствии HSV-детектор Rainbow Floor продолжает работать штатно).
+- Папка private/ никогда не включается в публичный архив и build_single.js.

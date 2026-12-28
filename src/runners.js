@@ -1,4 +1,4 @@
-// Игровая логика и циклы действий (Runners)
+// Игровая логика и циклы действий v3.1.0 (Runners)
 
 const state = require("./state.js");
 const StorageMod = require("./storage.js");
@@ -13,9 +13,54 @@ const Device = require("./device.js");
 
 const Runners = (function() {
     const h = createHumanizer(config);
+    const MAX_NOTICES = 20;
 
     function coords() {
         return Device.getCoords();
+    }
+
+    function bumpStat(key, delta) {
+        let d = (delta === undefined) ? 1 : delta;
+        if (state.stats[key] !== undefined) state.stats[key] += d;
+        if (lifetimeStats[key] !== undefined) lifetimeStats[key] += d;
+        Engine.emit("stat", key, d);
+    }
+
+    function getNoticesDir() {
+        return files.join(files.cwd(), "notices");
+    }
+
+    function pad2(n) {
+        return n < 10 ? "0" + n : String(n);
+    }
+
+    function saveNoticeScreenshot(img) {
+        if (!config.noticesInboxEnabled || !img || state.debugDryRun) return null;
+        let now = Date.now();
+        if (now - state.lastNoticeSavedAt < 8000) return null;
+        try {
+            let dir = getNoticesDir();
+            files.ensureDir(dir + "/");
+            let d = new Date(now);
+            let name = "notice_" + d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) +
+                "_" + pad2(d.getHours()) + "-" + pad2(d.getMinutes()) + "-" + pad2(d.getSeconds()) + ".png";
+            let full = files.join(dir, name);
+            images.save(img, full);
+            state.lastNoticeSavedAt = now;
+
+            // Ротация: оставляем только MAX_NOTICES свежих скриншотов
+            let list = files.listDir(dir, function(fn) { return /\.png$/i.test(fn); });
+            list.sort();
+            while (list.length > MAX_NOTICES) {
+                let oldest = list.shift();
+                try { files.remove(files.join(dir, oldest)); } catch (e) {}
+            }
+            Engine.emit("log", "INFO", "Notice сохранён: " + name);
+            return full;
+        } catch (e) {
+            console.error("saveNoticeScreenshot:", e);
+            return null;
+        }
     }
 
     function tapPoint(x, y, holdOverrideMs, label, ignorePause, jitter) {
@@ -50,6 +95,35 @@ const Runners = (function() {
         }
         DebugOverlay.recordClick(rx, ry, label || "Удерж.", false);
         press(rx, ry, h.ms(ms, 40));
+        return true;
+    }
+
+    function rawHoldWiggle(x, y, durationMs, radiusPx, label) {
+        let rx = h.coord(x, Math.round(radiusPx * 0.3));
+        let ry = h.coord(y, Math.round(radiusPx * 0.3));
+        if (state.debugDryRun) {
+            DebugOverlay.recordClick(rx, ry, label || "Wiggle", true);
+            return true;
+        }
+        DebugOverlay.recordClick(rx, ry, label || "Wiggle", false);
+        let dur = h.ms(durationMs, 120);
+        let r = Math.max(4, Math.round(radiusPx));
+        let steps = Math.max(3, Math.min(10, Math.floor(dur / 350)));
+        let args = [dur];
+        let minX = 2, maxX = Device.getWidth() - 3;
+        let minY = 2, maxY = Device.getHeight() - 3;
+        for (let i = 0; i <= steps; i++) {
+            let ang = (i * 2.399) + Math.random() * 0.8;
+            let dist = (i === 0) ? 0 : Math.round(r * (0.45 + Math.random() * 0.55));
+            let px = Math.max(minX, Math.min(maxX, Math.round(rx + Math.cos(ang) * dist)));
+            let py = Math.max(minY, Math.min(maxY, Math.round(ry + Math.sin(ang) * dist)));
+            args.push([px, py]);
+        }
+        try {
+            gesture.apply(null, args);
+        } catch (e) {
+            press(rx, ry, dur);
+        }
         return true;
     }
 
@@ -92,17 +166,30 @@ const Runners = (function() {
         }
 
         if (!Vision.isLootbugOpen(curImg)) {
-            state.stats.lootbugs++;
-            lifetimeStats.lootbugs++;
+            bumpStat("lootbugs", 1);
+            Engine.emit("log", "INFO", bought ? "Жук куплен и закрыт" : "Жук обработан");
             toast(bought ? "🪲 Жук куплен и закрыт!" : "🪲 Жук обработан!");
         } else {
+            Engine.emit("log", "WARN", "Жук: окно не закрылось");
             toast("🪲 Жук: окно не закрылось");
         }
         return curImg;
     }
 
+    function setFreebieCooldown(claimed) {
+        let sec = claimed
+            ? Math.max(5, config.freebieCheckIntervalSec || 220)
+            : Math.max(5, config.freebieRetryIntervalSec || 30);
+        state.freebieNextDelayMs = sec * 1000;
+    }
+
     function handleFreebiesInside(rawCapture, curImg) {
-        if (!Vision.hasFreebieBadge(curImg) || state.debugDryRun) return curImg;
+        if (state.debugDryRun) return curImg;
+        if (!Vision.hasFreebieBadge(curImg)) {
+            // Двухфазный режим: если ещё не готово, перепроверяем быстрее
+            setFreebieCooldown(false);
+            return curImg;
+        }
         let cd = coords();
 
         if (!Vision.isShopOpen(curImg)) {
@@ -132,15 +219,18 @@ const Runners = (function() {
             claimPos = Vision.findClaimButton(rawCapture());
         }
 
+        let claimed = false;
         if (claimPos && !state.isPaused) {
             if (safeClick(claimPos, false, "Claim!")) {
                 sleep(h.ms(480, 340));
-                state.stats.freebies++;
-                lifetimeStats.freebies++;
+                bumpStat("freebies", 1);
                 state.lastFireSyncCheck = 0;
+                claimed = true;
+                Engine.emit("log", "INFO", "Freebie Pack забран (следующая проверка через " + config.freebieCheckIntervalSec + "с)");
                 toast("🎁 Freebie Pack забран!");
             }
         }
+        setFreebieCooldown(claimed);
 
         curImg = rawCapture();
         for (let c = 0; c < 2 && Vision.isShopOpen(curImg) && !state.isPaused; c++) {
@@ -170,6 +260,8 @@ const Runners = (function() {
                 return false;
             }
 
+            Engine.emit("frame", img, state.currentMode);
+
             if (Vision.isLootbugOpen(img)) {
                 img = handleLootbugInside(rawCapture, img);
                 state.watchdogMissCount = 0;
@@ -182,6 +274,8 @@ const Runners = (function() {
                     else {
                         let xBtn = Vision.findAnyCloseX(img);
                         if (xBtn) {
+                            saveNoticeScreenshot(img);
+                            Engine.emit("log", "WARN", "Watchdog: закрыто неизвестное окно (" + xBtn.x + "," + xBtn.y + ")");
                             toast("🛡 Watchdog: закрываю окно");
                             safeClick(xBtn, ignorePause, "Закр.Х");
                             sleep(420);
@@ -194,6 +288,7 @@ const Runners = (function() {
                     if (!Vision.isBombTabOpen(img)) {
                         if (++state.watchdogMissCount >= config.watchdogMaxRetries) {
                             Engine.setPaused(true);
+                            Engine.emit("log", "ERROR", "Watchdog: экран бомб не найден — автопауза!");
                             try { device.vibrate(350); } catch (e) {}
                             toast("🛡 Watchdog: экран бомб не найден — автопауза!");
                         }
@@ -236,6 +331,12 @@ const Runners = (function() {
         });
     }
 
+    function getFreebieWaitMs() {
+        return (state.freebieNextDelayMs > 0)
+            ? state.freebieNextDelayMs
+            : (Math.max(5, config.freebieCheckIntervalSec || 220) * 1000);
+    }
+
     function ensureFireMode(targetMode, ignorePause) {
         return runUnifiedCheck(targetMode, false, false, ignorePause, true);
     }
@@ -273,8 +374,7 @@ const Runners = (function() {
         if (config.farmFinishMode === "HOLD") {
             if (!Engine.isGameForeground(true, false)) return;
             rawPress(cd.mineCenter.x, cd.mineCenter.y, config.farmFinishHoldMs, "Кирка (удерж.)", mineJit);
-            state.stats.farmFinished++;
-            lifetimeStats.farmFinished++;
+            bumpStat("farmFinished", 1);
             return;
         }
         let taps = Math.max(1, config.farmFinishFixedTaps);
@@ -282,8 +382,7 @@ const Runners = (function() {
             if (!tapPoint(cd.mineCenter.x, cd.mineCenter.y, config.farmTapHoldMs, "Кирка", false, mineJit)) return;
             if (config.farmFinishTapDelayMs > 0) sleep(h.ms(config.farmFinishTapDelayMs, 0));
         }
-        state.stats.farmFinished++;
-        lifetimeStats.farmFinished++;
+        bumpStat("farmFinished", 1);
     }
 
     function runFarmStep() {
@@ -296,7 +395,7 @@ const Runners = (function() {
         let now = Date.now();
         let needSync = (now - state.lastFireSyncCheck >= 8000);
         let needLootbug = config.autoLootbugEnabled && (now - state.lastLootbugCheck >= config.lootbugCheckIntervalSec * 1000);
-        let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000);
+        let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= getFreebieWaitMs());
 
         if (needSync || needLootbug || needFreebie) {
             if (!runUnifiedCheck("SLOW", needLootbug, needFreebie, false, true)) return;
@@ -322,8 +421,7 @@ const Runners = (function() {
         if (d > 0) sleep(h.ms(d, 0));
         if (state.isPaused || !safeClick(cd.actionButton, false, "FIRE", fastHold)) return;
 
-        state.stats.farmThrows++;
-        lifetimeStats.farmThrows++;
+        bumpStat("farmThrows", 1);
 
         if (config.farmFinishOresEnabled) {
             let preTapWait = Math.min(config.floorRespawnDelay, 120);
@@ -385,13 +483,13 @@ const Runners = (function() {
         }
 
         if (!state.isPaused && !state.debugDryRun) {
-            state.stats.chargeCycles++;
-            lifetimeStats.chargeCycles++;
+            bumpStat("chargeCycles", 1);
+            Engine.emit("log", "INFO", "Цикл Зарядки завершён");
         }
 
         let now = Date.now();
         let needLootbug = config.autoLootbugEnabled && (now - state.lastLootbugCheck >= config.lootbugCheckIntervalSec * 1000);
-        let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000);
+        let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= getFreebieWaitMs());
         if (!state.isPaused && (needLootbug || needFreebie)) {
             runUnifiedCheck(null, needLootbug, needFreebie, false, true);
         }
@@ -403,7 +501,7 @@ const Runners = (function() {
         if (!Engine.isGameForeground(true, true)) return;
         let now = Date.now();
         let needLootbug = config.autoLootbugEnabled && (now - state.lastLootbugCheck >= config.lootbugCheckIntervalSec * 1000);
-        let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000);
+        let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= getFreebieWaitMs());
 
         if (needLootbug || needFreebie) {
             if (!runUnifiedCheck(null, needLootbug, needFreebie, false, false)) return;
@@ -424,21 +522,19 @@ const Runners = (function() {
             jit = Device.scaleLen(config.tapJitterPx);
         }
 
+        let ok = false;
         if (config.holdMethod === "HOLD") {
-            if (!rawPress(pt.x, pt.y, config.holdDurationMs, lbl, jit)) return;
-            if (!state.debugDryRun) {
-                state.stats.holdCycles++;
-                lifetimeStats.holdCycles++;
+            if (config.holdWiggleEnabled) {
+                ok = rawHoldWiggle(pt.x, pt.y, config.holdDurationMs, Device.scaleLen(config.holdWiggleRadiusPx || 14), lbl + " ~");
+            } else {
+                ok = rawPress(pt.x, pt.y, config.holdDurationMs, lbl, jit);
             }
-            if (config.holdGapMs > 0) sleep(h.ms(config.holdGapMs, 10));
         } else {
-            if (!tapPoint(pt.x, pt.y, config.tapHoldMs, lbl, false, jit)) return;
-            if (!state.debugDryRun) {
-                state.stats.holdCycles++;
-                lifetimeStats.holdCycles++;
-            }
-            if (config.holdGapMs > 0) sleep(h.ms(config.holdGapMs, 10));
+            ok = tapPoint(pt.x, pt.y, config.tapHoldMs, lbl, false, jit);
         }
+        if (!ok) return;
+        if (!state.debugDryRun) bumpStat("holdCycles", 1);
+        if (config.holdGapMs > 0) sleep(h.ms(config.holdGapMs, 10));
     }
 
     function ensureInsideEventFromImg(rawCapture, img) {
@@ -464,6 +560,7 @@ const Runners = (function() {
             state.lastEventVerifiedMs = 0;
             if (config.watchdogEnabled && !state.debugDryRun && ++state.watchdogMissCount >= config.watchdogMaxRetries) {
                 Engine.setPaused(true);
+                Engine.emit("log", "ERROR", "Watchdog: не удалось открыть Ивент — пауза!");
                 try { device.vibrate(350); } catch (e) {}
                 toast("🛡 Watchdog: не удалось открыть Ивент — пауза!");
             }
@@ -491,11 +588,12 @@ const Runners = (function() {
 
         if (config.oledCurtainEnabled && config.eventOreSwipeMode && config.eventCollectOres && !state.debugDryRun) {
             let needPeriodic = (now - state.lastEventVerifiedMs > 15000) ||
-                               (config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000));
+                               (config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= getFreebieWaitMs()));
             if (needPeriodic) {
                 let ok = Screen.withCurtainHidden(function(rawCapture) {
                     let img = ensureInsideEventFromImg(rawCapture, rawCapture());
                     if (!img) return false;
+                    Engine.emit("frame", img, "EVENT");
                     if (config.eventAutoCollapseSeasonal && (Date.now() - state.lastSeasonalToggleMs > 2500) &&
                         Vision.isEventSeasonalExpanded(img)) {
                         state.lastSeasonalToggleMs = Date.now();
@@ -503,7 +601,7 @@ const Runners = (function() {
                         sleep(350);
                         img = rawCapture();
                     }
-                    if (config.autoFreebiesEnabled && (Date.now() - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000)) {
+                    if (config.autoFreebiesEnabled && (Date.now() - state.lastFreebieCheck >= getFreebieWaitMs())) {
                         state.lastFreebieCheck = Date.now();
                         img = handleFreebiesInside(rawCapture, img);
                         if (!Vision.isEventOpen(img)) ensureInsideEventFromImg(rawCapture, img);
@@ -521,8 +619,7 @@ const Runners = (function() {
                 sw2 = rawSwipe(col2X, swBot, col2X, swTop, 500, "Колонка 2");
             }
             let gained = (sw1 ? 1 : 0) + (sw2 ? 1 : 0);
-            state.stats.eventOres += gained;
-            lifetimeStats.eventOres += gained;
+            if (gained > 0) bumpStat("eventOres", gained);
             sleep(h.ms(config.eventLoopDelayMs, 80));
             return;
         }
@@ -532,6 +629,8 @@ const Runners = (function() {
             let img = ensureInsideEventFromImg(rawCapture, rawCapture());
             Vision.updateDebugFromImage(img);
             if (!img || !Vision.isEventOpen(img) || !Vision.isEventFightOpen(img)) return false;
+
+            Engine.emit("frame", img, "EVENT");
 
             if (config.eventAutoCollapseSeasonal && !state.debugDryRun &&
                 (Date.now() - state.lastSeasonalToggleMs > 2500) &&
@@ -547,7 +646,7 @@ const Runners = (function() {
                 DebugOverlay.setDetectedOres(oresToTap);
             }
 
-            if (config.autoFreebiesEnabled && (Date.now() - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000)) {
+            if (config.autoFreebiesEnabled && (Date.now() - state.lastFreebieCheck >= getFreebieWaitMs())) {
                 state.lastFreebieCheck = Date.now();
                 img = handleFreebiesInside(rawCapture, img);
                 if (!Vision.isEventOpen(img)) ensureInsideEventFromImg(rawCapture, img);
@@ -569,8 +668,7 @@ const Runners = (function() {
                 }
                 if (!state.debugDryRun) {
                     let gained = (sw1 ? 1 : 0) + (sw2 ? 1 : 0);
-                    state.stats.eventOres += gained;
-                    lifetimeStats.eventOres += gained;
+                    if (gained > 0) bumpStat("eventOres", gained);
                 }
             } else {
                 let oreJit = Device.scaleLen(5);
@@ -586,10 +684,7 @@ const Runners = (function() {
                         sleep(h.ms(45, 20));
                     }
                     if (!ok) return;
-                    if (!state.debugDryRun) {
-                        state.stats.eventOres++;
-                        lifetimeStats.eventOres++;
-                    }
+                    if (!state.debugDryRun) bumpStat("eventOres", 1);
                 }
             }
         }
@@ -608,6 +703,7 @@ const Runners = (function() {
                 report = "❌ Не удалось получить снимок экрана (проверьте разрешение и ориентацию).";
                 return;
             }
+            Engine.emit("frame", img, state.currentMode);
             let ores = Vision.scanEventOres(img);
             report = "📱 Устройство: " + Device.getDeviceLabel() +
                 "\n🗂 Профиль экрана: " + Device.getPresetName() +
@@ -626,6 +722,25 @@ const Runners = (function() {
         return report;
     }
 
+    function listNotices() {
+        let dir = getNoticesDir();
+        if (!files.exists(dir)) return [];
+        let arr = files.listDir(dir, function(name) { return /\.png$/i.test(name); });
+        arr.sort();
+        arr.reverse();
+        return arr;
+    }
+
+    function clearNotices() {
+        let dir = getNoticesDir();
+        if (!files.exists(dir)) return 0;
+        let arr = listNotices();
+        for (let i = 0; i < arr.length; i++) {
+            try { files.remove(files.join(dir, arr[i])); } catch (e) {}
+        }
+        return arr.length;
+    }
+
     return {
         runUnifiedCheck: runUnifiedCheck,
         ensureFireMode: ensureFireMode,
@@ -634,6 +749,9 @@ const Runners = (function() {
         runEventStep: runEventStep,
         runHoldStep: runHoldStep,
         runOneShotDiagnostic: runOneShotDiagnostic,
+        getNoticesDir: getNoticesDir,
+        listNotices: listNotices,
+        clearNotices: clearNotices,
         exitEvent: function() {
             state.lastEventVerifiedMs = 0;
             if (!state.debugDryRun && Vision.isEventOpen(Screen.captureClean())) {

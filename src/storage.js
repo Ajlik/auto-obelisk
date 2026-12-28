@@ -50,6 +50,18 @@ const Storage = (function() {
         profiles[i].settings = cloneSettings(profiles[i].settings);
         if (!profiles[i].mode) { profiles[i].mode = "AUTO"; needSave = true; }
     }
+
+    // Одноразовая миграция старого дефолта Freebies (15с → 220с = 3:40)
+    if (!db.get("migrated_freebie_310", false)) {
+        for (let i = 0; i < profiles.length; i++) {
+            if (profiles[i].settings.freebieCheckIntervalSec === 15) {
+                profiles[i].settings.freebieCheckIntervalSec = 220;
+                needSave = true;
+            }
+        }
+        db.put("migrated_freebie_310", true);
+    }
+
     if (needSave) db.put("profiles", profiles);
 
     let activeId = db.get("activeProfileId", profiles[0].id);
@@ -103,6 +115,42 @@ const Storage = (function() {
             activeId = prof.id;
             applyInPlace(config, prof.settings);
             this.saveProfiles();
+        },
+        restoreFromBackup: function(data) {
+            if (data.profiles && data.profiles.length) {
+                profiles.length = 0;
+                for (let i = 0; i < data.profiles.length; i++) {
+                    let p = data.profiles[i];
+                    profiles.push({
+                        id: String(p.id || ("prof_" + Date.now() + "_" + i)),
+                        name: String(p.name || ("Профиль " + (i + 1))),
+                        mode: p.mode || "AUTO",
+                        settings: cloneSettings(p.settings)
+                    });
+                }
+                let nextActive = findProfile(data.activeProfileId) || profiles[0];
+                activeProfile = nextActive;
+                activeId = nextActive.id;
+                applyInPlace(config, activeProfile.settings);
+                this.saveProfiles();
+            }
+            if (data.lifetimeStats && typeof data.lifetimeStats === "object") {
+                for (let k in C.DEFAULT_LIFETIME) {
+                    if (typeof data.lifetimeStats[k] === "number") lifetime[k] = data.lifetimeStats[k];
+                }
+                this.saveLifetime();
+            }
+            if (data.hudStyle === "TOP" || data.hudStyle === "SIDE") {
+                this.saveHudStyle(data.hudStyle);
+            }
+            if (data.hudPositions && typeof data.hudPositions === "object") {
+                for (let kind in defaultPos) {
+                    let pos = data.hudPositions[kind];
+                    if (pos && typeof pos.x === "number" && typeof pos.y === "number") {
+                        this.saveHudPos(kind, pos.x, pos.y);
+                    }
+                }
+            }
         },
         saveLifetime: function() {
             db.put("lifetimeStats", lifetime);

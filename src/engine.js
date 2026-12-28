@@ -1,4 +1,4 @@
-// Движок состояния: пауза, кэш активного окна, батарея, переключение режимов (Engine)
+// Движок состояния: пауза, кэш активного окна, батарея, переключение режимов и шина событий (Engine)
 
 const C = require("./constants.js");
 const state = require("./state.js");
@@ -13,8 +13,29 @@ const Engine = (function() {
     let lastFgCheckAt = 0;
     let fireModeHandler = null;
     let ownerHooks = null;
+    let listeners = {};
+
+    function on(eventName, fn) {
+        if (!eventName || typeof fn !== "function") return;
+        if (!listeners[eventName]) listeners[eventName] = [];
+        listeners[eventName].push(fn);
+    }
+
+    function emit(eventName, a, b, c) {
+        let arr = listeners[eventName];
+        if (!arr || !arr.length) return;
+        for (let i = 0; i < arr.length; i++) {
+            try {
+                arr[i](a, b, c);
+            } catch (e) {
+                console.error("Event listener error [" + eventName + "]:", e);
+            }
+        }
+    }
 
     return {
+        on: on,
+        emit: emit,
         setFireModeHandler: function(fn) {
             fireModeHandler = fn;
         },
@@ -44,6 +65,7 @@ const Engine = (function() {
             }
             if (autoPause && !state.isPaused) {
                 Engine.setPaused(true);
+                emit("log", "WARN", "Игра не активна — автопауза");
                 toast("Игра не активна — автопауза");
             }
             return false;
@@ -55,6 +77,7 @@ const Engine = (function() {
             } catch (e) { return false; }
         },
         setPaused: function(paused) {
+            let changed = (state.isPaused !== paused);
             state.isPaused = paused;
             if (paused) {
                 Storage.saveLifetime();
@@ -71,6 +94,7 @@ const Engine = (function() {
             if (config.autoCollapseOnStart) Hud.setDrawerOpen(paused);
             Hud.syncDim();
             Hud.updateTelemetry();
+            if (changed) emit("log", "INFO", paused ? "Пауза" : ("Запуск (" + state.currentMode + ")"));
         },
         toggleRun: function() {
             if (state.isCalibrating) return toast("Сначала завершите калибровку");
@@ -100,6 +124,7 @@ const Engine = (function() {
             state.watchdogMissCount = 0;
             state.lastFireSyncCheck = 0;
             Hud.updateModeBtn();
+            emit("log", "INFO", "Смена режима → " + newMode);
 
             if (syncFire && !state.debugDryRun) {
                 let gen = ++state.fireSyncGeneration;
@@ -119,6 +144,7 @@ const Engine = (function() {
             }
         },
         exitApp: function() {
+            emit("log", "INFO", "Выход из скрипта");
             try {
                 if (ownerHooks && typeof ownerHooks.onExit === "function") ownerHooks.onExit();
             } catch (e) {}

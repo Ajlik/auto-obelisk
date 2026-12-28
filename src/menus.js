@@ -1,4 +1,4 @@
-// Тёмное карточное меню v3.0.1: дашборд, хлебные крошки, цветные тумблеры, профили и калибровка
+// Тёмное карточное меню v3.1.0 (финал: компактная высота + бэкап + Notices + Wiggle + Menus.ui)
 
 const C = require("./constants.js");
 const state = require("./state.js");
@@ -11,7 +11,7 @@ const dp = utils.dp;
 const formatDuration = utils.formatDuration;
 const getBatteryInfo = utils.getBatteryInfo;
 const setRoundedBg = utils.setRoundedBg;
-const applyFullscreenWindowFlags = utils.applyFullscreenWindowFlags;
+const Backup = require("./backup.js");
 const DebugOverlay = require("./debug.js");
 const Hud = require("./hud.js");
 const Runners = require("./runners.js");
@@ -43,7 +43,6 @@ const Menus = (function() {
 
     const cherryLabel = (t) => ({ GEM: "Gem", D20: "D20", BATTERY: "Battery" }[t || config.cherryTarget] || "Battery");
     const holdTargetLabel = () => ({ MINE: "Центр шахты", FIRE: "Кнопка огня", CUSTOM: config.holdCustomX + ", " + config.holdCustomY }[config.holdTarget] || "Центр шахты");
-    const modeName = (m) => (MODE_META[m] ? MODE_META[m].label : m);
     const sleepActionLabel = () => {
         if (config.sleepAction === "EXIT") return "Выход";
         if (config.sleepAction === "PROFILE") {
@@ -52,10 +51,6 @@ const Menus = (function() {
         }
         return "Пауза";
     };
-
-    // ------------------------------------------------------------------------
-    // Управление окном и навигацией
-    // ------------------------------------------------------------------------
 
     function ensureWindow() {
         if (win) return;
@@ -191,10 +186,6 @@ const Menus = (function() {
         });
     }
 
-    // ------------------------------------------------------------------------
-    // Строители тёмных карточек и бейджей (чистый Android View API)
-    // ------------------------------------------------------------------------
-
     function makeText(txt, sizeSp, colorHex, bold, maxLines) {
         let tv = new TV(context);
         tv.setText(String(txt));
@@ -257,8 +248,7 @@ const Menus = (function() {
         col.setOrientation(LL.VERTICAL);
         col.setLayoutParams(new LP(0, LP.WRAP_CONTENT, 1));
 
-        let tView = makeText(opts.title || "", 12, opts.titleColor || "#F1F5F9", true, 2);
-        col.addView(tView);
+        col.addView(makeText(opts.title || "", 12, opts.titleColor || "#F1F5F9", true, 2));
 
         if (opts.subtitle) {
             let sView = makeText(opts.subtitle, 9.5, "#94A3B8", false, 2);
@@ -391,8 +381,7 @@ const Menus = (function() {
                 let head = new LL(context);
                 head.setOrientation(LL.HORIZONTAL);
                 head.setGravity(Gravity.CENTER_VERTICAL);
-                let ic = makeText(it.icon || "•", 15, "#F8FAFC", false, 1);
-                head.addView(ic);
+                head.addView(makeText(it.icon || "•", 15, "#F8FAFC", false, 1));
                 let sp = new ViewCls(context);
                 sp.setLayoutParams(new LP(0, 1, 1));
                 head.addView(sp);
@@ -408,8 +397,7 @@ const Menus = (function() {
                 card.addView(ttl);
 
                 if (it.sub) {
-                    let sub = makeText(it.sub, 9, "#94A3B8", false, 1);
-                    card.addView(sub);
+                    card.addView(makeText(it.sub, 9, "#94A3B8", false, 1));
                 }
 
                 card.setClickable(true);
@@ -419,10 +407,6 @@ const Menus = (function() {
             parent.addView(row);
         }
     }
-
-    // ------------------------------------------------------------------------
-    // Хэлперы ввода и подтверждения (через безопасное скрытие карточки)
-    // ------------------------------------------------------------------------
 
     function promptInt(title, key, minVal, maxVal) {
         let val = withNativeDialog(() => dialogs.rawInput(title, String(config[key])));
@@ -462,12 +446,7 @@ const Menus = (function() {
         return idx >= 0 ? options[idx].value : null;
     }
 
-    // ------------------------------------------------------------------------
-    // Реестр настроек (для категорий И мгновенного поиска)
-    // ------------------------------------------------------------------------
-
     const ALL_SETTINGS = [
-        // --- FARM ---
         { cat: "FARM", kw: "нажатие тап press скорость фарм ускорить", render: (p) => addValueRow(p, "⚡", "Нажатие в Фарме", "0 = обычный click()", config.farmTapHoldMs > 0 ? (config.farmTapHoldMs + " мс") : "click", "#60A5FA", () => promptInt("Длительность нажатия в Фарме (0–150 мс)", "farmTapHoldMs", 0, 150)) },
         { cat: "FARM", kw: "задержка переключение трансмут изобилие бомб", render: (p) => addValueRow(p, "⏱", "Пауза между бомбами", "Transmuter → Plenty", config.farmSwitchDelayMs + " мс", "#60A5FA", () => promptInt("Пауза между бомбами (0–200 мс)", "farmSwitchDelayMs", 0, 200)) },
         { cat: "FARM", kw: "пауза этажа возрождение", render: (p) => addValueRow(p, "⏳", "Пауза этажа", "Ожидание после броска", config.floorRespawnDelay + " мс", "#60A5FA", () => promptInt("Пауза этажа (мс, от 0)", "floorRespawnDelay", 0)) },
@@ -480,7 +459,6 @@ const Menus = (function() {
             onClick: () => pushScreen(screenFarmFinish())
         }) },
 
-        // --- CHARGE ---
         { cat: "CHARGE", kw: "черри цель battery gem d20", render: (p) => addValueRow(p, "🍒", "Цель Cherry Bomb", "Куда направлять усиление", cherryLabel(), "#C4B5FD", () => {
             let v = pickOption("Цель Cherry Bomb", [
                 { value: "BATTERY", label: "🔋 Battery (кап бомб)" },
@@ -505,7 +483,6 @@ const Menus = (function() {
             }
         }) },
 
-        // --- HOLD ---
         { cat: "HOLD", kw: "удержание цель шахта кирка огонь своя точка престиж", render: (p) => addValueRow(p, "🎯", "Цель удержания", "Куда держать/кликать", holdTargetLabel(), "#FDBA74", () => {
             let v = pickOption("Цель удержания", [
                 { value: "MINE", label: "⛏ Центр шахты" },
@@ -528,8 +505,9 @@ const Menus = (function() {
         }) },
         { cat: "HOLD", kw: "удержание длительность мс", render: (p) => addValueRow(p, "⏳", "Длительность зажатия", "Для способа «Зажатие»", config.holdDurationMs + " мс", "#FDBA74", () => promptInt("Сколько держать (100–10000 мс)", "holdDurationMs", 100, 10000)) },
         { cat: "HOLD", kw: "удержание пауза интервал между", render: (p) => addValueRow(p, "⏱", "Пауза между повторами", "Между удержаниями/тапами", config.holdGapMs + " мс", "#FDBA74", () => promptInt("Пауза (0–3000 мс)", "holdGapMs", 0, 3000)) },
+        { cat: "HOLD", kw: "покачивание wiggle движение палец", render: (p) => addToggleRow(p, "〰", "Hold & Wiggle", "Лёгкое покачивание пальцем", config.holdWiggleEnabled, () => toggleKey("holdWiggleEnabled")) },
+        { cat: "HOLD", kw: "радиус покачивание wiggle", render: (p) => addValueRow(p, "↔", "Радиус Wiggle", "Амплитуда сдвига", config.holdWiggleRadiusPx + " px", "#FDBA74", () => promptInt("Радиус покачивания (4–60 px)", "holdWiggleRadiusPx", 4, 60)) },
 
-        // --- EVENT ---
         { cat: "EVENT", kw: "ивент руды собирать", render: (p) => addToggleRow(p, "⛏", "Собирать руды на поле", "Автодобыча в Fight", config.eventCollectOres, () => toggleKey("eventCollectOres")) },
         { cat: "EVENT", kw: "ивент способ свайп тап", render: (p) => addValueRow(p, "👆", "Способ добычи", "Нажми, чтобы переключить", config.eventOreSwipeMode ? "Свайп" : "Умный тап", "#F9A8D4", () => toggleKey("eventOreSwipeMode")) },
         { cat: "EVENT", kw: "ивент удержание зажатие руда", render: (p) => addValueRow(p, "✋", "Удержание на руде", "Для умного тапа", config.eventOreHoldMs + " мс", "#F9A8D4", () => promptInt("Удержание на руде (40–300 мс)", "eventOreHoldMs", 40, 300)) },
@@ -539,15 +517,14 @@ const Menus = (function() {
         }) },
         { cat: "EVENT", kw: "ивент задержка пауза поля", render: (p) => addValueRow(p, "⏱", "Пауза скана поля", "Цикл Ивента", config.eventLoopDelayMs + " мс", "#F9A8D4", () => promptInt("Пауза цикла Ивента (от 100 мс)", "eventLoopDelayMs", 100)) },
 
-        // --- SMART ---
         { cat: "SMART", kw: "фриби подарки магазин freebies", render: (p) => addToggleRow(p, "🎁", "Авто-сбор Freebies", "Полоска снизу магазина", config.autoFreebiesEnabled, () => toggleKey("autoFreebiesEnabled")) },
-        { cat: "SMART", kw: "фриби интервал магазин сек", render: (p) => addValueRow(p, "⏱", "Интервал Freebies", "Как часто проверять", config.freebieCheckIntervalSec + " сек", "#2DD4BF", () => promptInt("Интервал проверки магазина (от 5 сек)", "freebieCheckIntervalSec", 5)) },
+        { cat: "SMART", kw: "фриби интервал магазин сек", render: (p) => addValueRow(p, "⏱", "Интервал Freebies (после Claim)", "3:40 = 220 сек", config.freebieCheckIntervalSec + " сек", "#2DD4BF", () => promptInt("Интервал после сбора (от 5 сек)", "freebieCheckIntervalSec", 5)) },
+        { cat: "SMART", kw: "фриби повтор retry интервал", render: (p) => addValueRow(p, "🔁", "Повтор Freebies (не готово)", "Если полоски ещё нет", config.freebieRetryIntervalSec + " сек", "#2DD4BF", () => promptInt("Интервал повтора (от 5 сек)", "freebieRetryIntervalSec", 5)) },
         { cat: "SMART", kw: "жуки lootbug охота", render: (p) => addToggleRow(p, "🪲", "Охота на жуков", "Lootbug спавн-точка", config.autoLootbugEnabled, () => toggleKey("autoLootbugEnabled")) },
         { cat: "SMART", kw: "жуки интервал сек", render: (p) => addValueRow(p, "⏱", "Интервал жуков", "Как часто проверять", config.lootbugCheckIntervalSec + " сек", "#A3E635", () => promptInt("Интервал проверки жука (от 5 сек)", "lootbugCheckIntervalSec", 5)) },
         { cat: "SMART", kw: "жуки buy checked гемы покупка", render: (p) => addToggleRow(p, "💎", "Buy Checked у жука", "Автопокупка выбранного", config.lootbugBuyChecked, () => toggleKey("lootbugBuyChecked")) },
         { cat: "SMART", kw: "жуки попытки перекрытие", render: (p) => addValueRow(p, "🔁", "Попыток Buy Checked", "При перекрытии окна", config.lootbugBuyRetries + " поп.", "#A3E635", () => promptInt("Попыток Buy Checked (1–5)", "lootbugBuyRetries", 1, 5)) },
 
-        // --- SCREEN ---
         { cat: "SCREEN", kw: "вид интерфейс панель боковая верхняя вырез", render: (p) => addValueRow(p, "🪟", "Стиль панели HUD", "Нажми, чтобы сменить", state.hudStyle === "SIDE" ? "Боковая" : "Верхняя", "#93C5FD", () => Hud.setHudStyle(state.hudStyle === "SIDE" ? "TOP" : "SIDE")) },
         { cat: "SCREEN", kw: "шторка олед затемнение oled", render: (p) => addToggleRow(p, "🌑", "OLED-шторка", "Защита от выгорания", config.oledCurtainEnabled, () => { toggleKey("oledCurtainEnabled"); Hud.updateCurtainBtn(); }) },
         { cat: "SCREEN", kw: "плотность прозрачность шторки", render: (p) => addValueRow(p, "🌗", "Плотность шторки", "85–100%", config.oledCurtainOpacity + "%", "#818CF8", () => {
@@ -595,12 +572,9 @@ const Menus = (function() {
             badgeText: (config.watchdogEnabled ? "WD" : "—") + "/" + (config.safetyCheckEnabled ? "FG" : "—"),
             badgeFg: "#93C5FD", badgeStroke: "#3B82F6",
             onClick: () => pushScreen(screenSafety())
-        }) }
+        }) },
+        { cat: "SCREEN", kw: "уведомления notices скриншот inbox", render: (p) => addToggleRow(p, "📨", "Notices Inbox", "Скринить неизвестные окна (до 20)", config.noticesInboxEnabled, () => toggleKey("noticesInboxEnabled")) }
     ];
-
-    // ------------------------------------------------------------------------
-    // Подэкраны
-    // ------------------------------------------------------------------------
 
     function screenFarmFinish() {
         return {
@@ -723,7 +697,7 @@ const Menus = (function() {
             crumb: "Найдено пунктов: " + found.length,
             render: (list) => {
                 if (!found.length) {
-                    addInfoBox(list, [{ text: "Ничего не найдено. Попробуй слова: кирка, олед, магнит, жуки, сон, удержание, разброс.", color: "#94A3B8" }]);
+                    addInfoBox(list, [{ text: "Ничего не найдено. Попробуй: кирка, олед, магнит, жуки, сон, удержание, разброс, wiggle, notices.", color: "#94A3B8" }]);
                     return;
                 }
                 for (let i = 0; i < found.length; i++) found[i].render(list);
@@ -822,6 +796,43 @@ const Menus = (function() {
         };
     }
 
+    function screenNotices() {
+        return {
+            title: "Notices Inbox",
+            crumb: "Скрины неизвестных окон (макс. 20)",
+            render: (list) => {
+                let arr = Runners.listNotices();
+                addInfoBox(list, [
+                    { text: "Сохранено скриншотов: " + arr.length + " шт.", color: "#CBD5E1", size: 10 },
+                    { text: "Записываются перед закрытием Watchdog (кроме Магазина, Жука и Ивента).", color: "#94A3B8", size: 9 }
+                ]);
+                if (arr.length > 0) {
+                    addCardRow(list, {
+                        icon: "🗑", title: "Очистить все скриншоты",
+                        titleColor: "#FCA5A5", stroke: "#7F1D1D",
+                        onClick: () => runAction(() => {
+                            if (confirmMsg("Очистка", "Удалить все файлы из notices/?")) {
+                                let n = Runners.clearNotices();
+                                toast("Удалено: " + n);
+                            }
+                        })
+                    });
+                }
+                for (let i = 0; i < arr.length; i++) {
+                    let fn = arr[i];
+                    addCardRow(list, {
+                        icon: "🖼", title: fn,
+                        subtitle: "Нажми, чтобы открыть",
+                        onClick: () => runAction(() => {
+                            let full = files.join(Runners.getNoticesDir(), fn);
+                            try { app.viewFile(full); } catch (e) { toast("Не удалось открыть: " + e); }
+                        }, true)
+                    });
+                }
+            }
+        };
+    }
+
     function screenDebug() {
         return {
             title: "Отладка и тест зон",
@@ -848,14 +859,86 @@ const Menus = (function() {
                     subtitle: "Снимок + отчёт по всем детекторам",
                     bg: "#0F2942", stroke: "#0EA5E9",
                     onClick: () => runAction(() => {
-                        let rep = withNativeDialog(() => {
-                            let r = Runners.runOneShotDiagnostic();
-                            dialogs.alert("Результат снимка", r);
-                            return r;
+                        withNativeDialog(() => {
+                            dialogs.alert("Результат снимка", Runners.runOneShotDiagnostic());
                         });
-                        return rep;
                     }, true)
                 });
+                addCardRow(list, {
+                    icon: "📨", title: "Notices Inbox",
+                    subtitle: "Скрины неизвестных окон (" + Runners.listNotices().length + " шт.)",
+                    onClick: () => pushScreen(screenNotices())
+                });
+            }
+        };
+    }
+
+    function screenBackup() {
+        return {
+            title: "Бэкап и импорт (JSON)",
+            crumb: "Настройки › Статистика › Бэкап",
+            render: (list) => {
+                addInfoBox(list, [
+                    { text: "Сохраняет профили, настройки, статистику, позиции HUD и калибровку текущего экрана.", color: "#94A3B8", size: 9.5 }
+                ]);
+                addCardRow(list, {
+                    icon: "💾", title: "Сохранить в файл",
+                    subtitle: "auto_bombs/backups/backup_*.json",
+                    bg: "#064E3B", stroke: "#10B981",
+                    onClick: () => runAction(() => {
+                        let p = Backup.exportToFile();
+                        toast("Сохранено: " + p);
+                    })
+                });
+                addCardRow(list, {
+                    icon: "📋", title: "Копировать JSON в буфер",
+                    subtitle: "Для переноса в мессенджер/заметки",
+                    onClick: () => runAction(() => {
+                        try {
+                            setClip(Backup.exportToString());
+                            toast("Бэкап скопирован в буфер");
+                        } catch (e) {
+                            toast("Не удалось скопировать: " + e);
+                        }
+                    })
+                });
+                addCardRow(list, {
+                    icon: "📥", title: "Импорт из буфера обмена",
+                    subtitle: "Восстановить из скопированного JSON",
+                    onClick: () => runAction(() => {
+                        let raw = "";
+                        try { raw = getClip(); } catch (e) {}
+                        if (!raw) return toast("Буфер обмена пуст");
+                        if (!confirmMsg("Импорт", "Заменить текущие профили и статистику?")) return;
+                        let res = Backup.applyJsonString(raw);
+                        if (!res.ok) return toast(res.error);
+                        Hud.updateCurtainBtn();
+                        Hud.applyLayout();
+                        Hud.updateTelemetry();
+                        toast("Импортировано профилей: " + res.profiles + (res.calApplied ? " + калибровка" : ""));
+                    })
+                });
+                addSection(list, "Файлы в backups/");
+                let filesArr = Backup.listBackupFiles();
+                if (!filesArr.length) {
+                    addInfoBox(list, [{ text: "Пока нет сохранённых файлов.", color: "#64748B", size: 9.5 }]);
+                }
+                for (let i = 0; i < Math.min(8, filesArr.length); i++) {
+                    let fn = filesArr[i];
+                    addCardRow(list, {
+                        icon: "📄", title: fn,
+                        subtitle: "Нажми для восстановления",
+                        onClick: () => runAction(() => {
+                            if (!confirmMsg("Восстановление", "Загрузить «" + fn + "»?")) return;
+                            let res = Backup.importFromFile(fn);
+                            if (!res.ok) return toast(res.error);
+                            Hud.updateCurtainBtn();
+                            Hud.applyLayout();
+                            Hud.updateTelemetry();
+                            toast("Восстановлено профилей: " + res.profiles);
+                        })
+                    });
+                }
             }
         };
     }
@@ -906,6 +989,13 @@ const Menus = (function() {
                     { text: "💣 " + l.farmThrows + "  (⛏ " + l.farmFinished + ")   ⚡ " + l.chargeCycles + "   ✋ " + l.holdCycles, color: "#F1F5F9", size: 11 },
                     { text: "🎄 " + l.eventOres + "   🪲 " + l.lootbugs + "   🎁 " + l.freebies, color: "#CBD5E1", size: 10.5 }
                 ], "#0F172A", "#059669");
+
+                addCardRow(list, {
+                    icon: "💾", title: "Бэкап и импорт (JSON)",
+                    subtitle: "Профили, настройки, статистика, калибровка",
+                    bg: "#0F2942", stroke: "#0EA5E9",
+                    onClick: () => pushScreen(screenBackup())
+                });
 
                 addSection(list, "Сброс");
                 addButtonPair(list,
@@ -1112,7 +1202,7 @@ const Menus = (function() {
 
                 addCardRow(list, {
                     icon: "🔍", title: "Быстрый поиск настройки",
-                    subtitle: "Например: кирка, олед, жуки, сон...",
+                    subtitle: "Например: кирка, олед, жуки, сон, wiggle...",
                     bg: "#0F1B2D", stroke: "#334155",
                     onClick: () => runAction(() => {
                         let q = promptText("Поиск по настройкам", "");
@@ -1126,29 +1216,33 @@ const Menus = (function() {
                 addTileGrid(list, [
                     { icon: "💣", title: "Фарм", sub: "Скорость и кирка", badge: config.farmFinishMode, bg: "#0D1A33", stroke: "#1D4ED8", badgeFg: "#93C5FD", onClick: () => pushScreen(screenCategory("FARM", "Фарм")) },
                     { icon: "⚡", title: "Зарядка и Авто", sub: "Комбо и магниты", badge: config.autoFarmMinutes + "м", bg: "#1B1233", stroke: "#6D28D9", badgeFg: "#C4B5FD", onClick: () => pushScreen(screenCategory("CHARGE", "Зарядка и Авто")) },
-                    { icon: "✋", title: "Удержание", sub: holdTargetLabel(), badge: config.holdMethod, bg: "#271409", stroke: "#C2410C", badgeFg: "#FDBA74", onClick: () => pushScreen(screenCategory("HOLD", "Удержание")) },
+                    { icon: "✋", title: "Удержание", sub: holdTargetLabel(), badge: config.holdWiggleEnabled ? "WIGGLE" : config.holdMethod, bg: "#271409", stroke: "#C2410C", badgeFg: "#FDBA74", onClick: () => pushScreen(screenCategory("HOLD", "Удержание")) },
                     { icon: "🎄", title: "Ивент", sub: "Руды и гибрид", badge: config.eventHybridBombMinutes > 0 ? (config.eventHybridBombMinutes + "м") : "24/7", bg: "#2B0C1B", stroke: "#9D174D", badgeFg: "#F9A8D4", onClick: () => pushScreen(screenCategory("EVENT", "Ивент")) }
                 ]);
 
                 addSection(list, "Система и автоматизация");
                 addTileGrid(list, [
-                    { icon: "🎁", title: "Freebies и Жуки", sub: "Магазин и Lootbug", badge: (config.autoFreebiesEnabled ? "🎁" : "—") + (config.autoLootbugEnabled ? "🪲" : "—"), bg: "#0A2220", stroke: "#0F766E", badgeFg: "#5EEAD4", onClick: () => pushScreen(screenCategory("SMART", "Freebies и Жуки")) },
+                    { icon: "🎁", title: "Freebies и Жуки", sub: "Магазин и Lootbug", badge: config.freebieCheckIntervalSec + "с", bg: "#0A2220", stroke: "#0F766E", badgeFg: "#5EEAD4", onClick: () => pushScreen(screenCategory("SMART", "Freebies и Жуки")) },
                     { icon: "🛡", title: "Экран и OLED", sub: "Шторка, разброс, сон", badge: config.oledCurtainEnabled ? (config.oledCurtainOpacity + "%") : "ВЫКЛ", bg: "#15172E", stroke: "#4338CA", badgeFg: "#A5B4FC", onClick: () => pushScreen(screenCategory("SCREEN", "Экран и OLED")) },
                     { icon: "🎛", title: "Профили", sub: Storage.getActiveProfile().name, badge: Storage.getProfiles().length + " шт.", onClick: () => pushScreen(screenProfiles()) },
                     { icon: "📱", title: "Устройство", sub: Device.getWidth() + "×" + Device.getHeight(), badge: Device.getCalibratedCount() + " тч.", onClick: () => pushScreen(screenDevice()) },
-                    { icon: "🧪", title: "Отладка", sub: state.debugDryRun ? "Dry Run ВКЛ" : "Зоны и снимок", badge: state.debugOverlayEnabled ? "ВКЛ" : "ВЫКЛ", badgeFg: state.debugOverlayEnabled ? "#FBBF24" : "#94A3B8", onClick: () => pushScreen(screenDebug()) },
-                    { icon: "📊", title: "Статистика", sub: "Сессия / темп / всего", badge: formatDuration(state.stats.activeMs / 1000).substring(0, 5), onClick: () => pushScreen(screenStats()) }
+                    { icon: "🧪", title: "Отладка", sub: state.debugDryRun ? "Dry Run ВКЛ" : "Зоны и Notices", badge: state.debugOverlayEnabled ? "ВКЛ" : "ВЫКЛ", badgeFg: state.debugOverlayEnabled ? "#FBBF24" : "#94A3B8", onClick: () => pushScreen(screenDebug()) },
+                    { icon: "📊", title: "Статистика", sub: "Сводка и бэкап JSON", badge: formatDuration(state.stats.activeMs / 1000).substring(0, 5), onClick: () => pushScreen(screenStats()) }
                 ]);
 
-                if (ownerMenuEntry && typeof ownerMenuEntry.open === "function") {
+                if (ownerMenuEntry) {
                     addSection(list, "Эксклюзив владельца");
                     addCardRow(list, {
                         icon: "⭐", title: ownerMenuEntry.title || "Мои эксклюзивы",
                         subtitle: "Приватный модуль private/owner.js",
                         bg: "#261B06", stroke: "#D97706", titleColor: "#FDE68A",
-                        onClick: () => runAction(() => {
-                            withNativeDialog(() => ownerMenuEntry.open());
-                        })
+                        onClick: () => {
+                            if (typeof ownerMenuEntry.screen === "function") {
+                                pushScreen(ownerMenuEntry.screen());
+                            } else if (typeof ownerMenuEntry.open === "function") {
+                                runAction(() => { withNativeDialog(() => ownerMenuEntry.open()); });
+                            }
+                        }
                     });
                 }
             }
@@ -1187,6 +1281,23 @@ const Menus = (function() {
     return {
         setOwnerMenu: function(title, openFn) {
             ownerMenuEntry = (typeof openFn === "function") ? { title: title, open: openFn } : null;
+        },
+        setOwnerScreen: function(title, screenFn) {
+            ownerMenuEntry = (typeof screenFn === "function") ? { title: title, screen: screenFn } : null;
+        },
+        ui: {
+            addSection: addSection,
+            addDivider: addDivider,
+            addCardRow: addCardRow,
+            addToggleRow: addToggleRow,
+            addValueRow: addValueRow,
+            addInfoBox: addInfoBox,
+            addButtonPair: addButtonPair,
+            pushScreen: pushScreen,
+            runAction: runAction,
+            withNativeDialog: withNativeDialog,
+            confirmMsg: confirmMsg,
+            promptText: promptText
         },
         openRoot: () => openWithScreen(screenRoot),
         openProfiles: () => openWithScreen(screenProfiles),

@@ -1,4 +1,4 @@
-// авто бомбы v 3.0 (Idle Obelisk Miner — мультиустройство + калибровка + плагин владельца)
+// авто бомбы v 3.1.0 (Idle Obelisk Miner — точка входа)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -29,17 +29,26 @@ const Menus = require("./src/menus.js");
 Engine.setFireModeHandler(Runners.ensureFireMode);
 
 // ============================================================================
-// ЗАГРУЗКА ОПЦИОНАЛЬНОГО ПРИВАТНОГО ПЛАГИНА (auto_bombs/private/owner.js)
-// В публичном архиве и в сборке build_single.js этой папки нет.
+// ЗАГРУЗКА ПРИВАТНОГО ПЛАГИНА (auto_bombs/private/owner.js)
 // ============================================================================
 
 function tryLoadOwnerPlugin() {
     try {
-        let pluginPath = files.join(files.cwd(), "private", "owner.js");
-        if (!files.exists(pluginPath)) return null;
+        let baseDir = "";
+        try { baseDir = engines.myEngine().cwd(); } catch (e) {}
+        if (!baseDir) baseDir = files.cwd();
+
+        let pluginPath = files.path("./private/owner.js");
+        if (!files.exists(pluginPath)) {
+            pluginPath = files.join(baseDir, "private", "owner.js");
+        }
+        if (!files.exists(pluginPath)) {
+            console.log("Owner plugin not found:", pluginPath);
+            return null;
+        }
         let mod = require("./private/owner.js");
         if (!mod) return null;
-        state.hasOwnerPlugin = true;
+
         let ctx = {
             C: C,
             state: state,
@@ -58,9 +67,11 @@ function tryLoadOwnerPlugin() {
         };
         if (typeof mod.init === "function") mod.init(ctx);
         if (typeof mod.onExit === "function") Engine.setOwnerHooks({ onExit: mod.onExit });
+        state.hasOwnerPlugin = true;
         return mod;
     } catch (e) {
         console.error("Owner plugin error:", e);
+        toast("⚠ Ошибка owner.js: " + e);
         return null;
     }
 }
