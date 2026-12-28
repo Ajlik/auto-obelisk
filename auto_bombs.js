@@ -1,4 +1,4 @@
-// авто бомбы v 2.5.2 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.5.3 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И ГЛОБАЛЬНОЕ СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.5.2";
+const APP_VERSION = "v 2.5.3";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -52,12 +52,12 @@ const DEFAULT_SETTINGS = {
     shotsPerBomb: 1,
     floorRespawnDelay: 400,
     clickDelay: 110,
-    farmFinishOresEnabled: true,      // Добивать выжившую руду киркой
-    farmFinishMode: "PORTAL",         // v 2.5.2: "PORTAL" (CV с Войд-дроном) | "FIXED" (фикс. удары без CV)
-    farmFinishFixedTaps: 6,           // v 2.5.2: сколько ударов делать в режиме FIXED
-    farmFinishMaxSec: 5,              // Лимит добивания на этаж (сек) в режиме PORTAL
-    farmFinishTapDelayMs: 50,         // Пауза между ударами кирки (мс)
-    farmFinishBurstTaps: 2,           // Ударов за серию до перепроверки в режиме PORTAL
+    farmFinishOresEnabled: true,
+    farmFinishMode: "PORTAL",         // "PORTAL" (CV с Войд-дроном) | "FIXED" (фикс. удары без CV)
+    farmFinishFixedTaps: 6,
+    farmFinishMaxSec: 5,
+    farmFinishTapDelayMs: 50,
+    farmFinishBurstTaps: 2,
     autoFarmMinutes: 15,
     autoChargeCycles: 1,
     autoFreebiesEnabled: true,
@@ -258,8 +258,15 @@ const Screen = (function() {
         setCurtainVisible(!state.isPaused && config.oledCurtainEnabled && tempHideDepth === 0);
     }
 
+    // Жёсткая проверка размеров и валидности кадра защищает от вылетов images.pixel
     function rawCapture() {
-        try { return captureScreen(); } catch (e) { return null; }
+        try {
+            let img = captureScreen();
+            if (!img || img.getWidth() < 1400 || img.getHeight() < 3060) return null;
+            return img;
+        } catch (e) {
+            return null;
+        }
     }
 
     return {
@@ -353,7 +360,7 @@ const Hud = (function() {
         <vertical id="rootBox" padding="8dp">
             <vertical id="panelExpanded" w="142dp">
                 <horizontal gravity="center_vertical" marginBottom="6dp">
-                    <text id="dragHandle" text="⠿ v 2.5.2" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
+                    <text id="dragHandle" text="⠿ v 2.5.3" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
                     <button id="btnCurtain" text="🌑" textSize="11sp" textColor="#FFFFFF" w="28dp" h="24dp" padding="0dp" marginRight="4dp"/>
                     <button id="btnCollapse" text="➖" textSize="10sp" textColor="#E2E8F0" w="28dp" h="24dp" padding="0dp"/>
                 </horizontal>
@@ -593,7 +600,6 @@ const Vision = (function() {
         return "UNKNOWN";
     }
 
-    // v 2.5.2: строгий фиолетовый фильтр (не путает розовые цветы Valley и кораллы Deep-Sea)
     function isPurplePortalPixel(c) {
         let r = colors.red(c), g = colors.green(c), b = colors.blue(c);
         return b >= 235 && g <= 105 && (b - r) >= 25;
@@ -725,14 +731,22 @@ const Vision = (function() {
         return hits >= 2;
     }
 
+    function isClaimGreen(c) {
+        let r = colors.red(c), g = colors.green(c), b = colors.blue(c);
+        return r < 75 && g > 145 && b < 115 && (g - r) > 85;
+    }
+
+    // v 2.5.3: безопасный попиксельный поиск кнопки Claim (без images.findColor)
     function findClaimButton(img) {
         if (!img) return null;
-        let pt = images.findColor(img, "#10B24A", { region: [1120, 380, 225, 2400], threshold: 35 });
-        if (!pt) return null;
-        let c1 = images.pixel(img, Math.min(1340, pt.x + 15), Math.min(2780, pt.y + 15));
-        let c2 = images.pixel(img, Math.min(1340, pt.x + 10), Math.min(2780, pt.y + 50));
-        if (colors.green(c1) > 140 && colors.red(c1) < 75 && colors.green(c2) > 140 && colors.red(c2) < 75) {
-            return { x: Math.min(1310, pt.x + 70), y: Math.min(2750, pt.y + 45) };
+        for (let y = 420; y <= 2730; y += 12) {
+            for (let x = 1135; x <= 1315; x += 12) {
+                if (isClaimGreen(images.pixel(img, x, y)) &&
+                    isClaimGreen(images.pixel(img, x + 15, y + 15)) &&
+                    isClaimGreen(images.pixel(img, x + 15, y + 40))) {
+                    return { x: Math.min(1300, x + 70), y: Math.min(2740, y + 40) };
+                }
+            }
         }
         return null;
     }
@@ -874,7 +888,7 @@ const Runners = (function() {
 
             if (Vision.isLootbugOpen(cur)) { handleLootbugPopup(cur); state.watchdogMissCount = 0; return true; }
             if (Vision.isEventOpen(cur))   { safeClick(COORDS.eventCloseX); sleep(400); state.watchdogMissCount = 0; return true; }
-            if (Vision.isShopOpen(cur))    { safeClick(COORDS.shopCloseX);  sleep(380); state.watchdogMissCount = 0; return true; }
+            if (Vision.isShopOpen(cur))    { safeClick(COORDS.shopCloseX);  sleep(420); state.watchdogMissCount = 0; return true; }
 
             let xBtn = Vision.findAnyCloseX(cur);
             if (xBtn) {
@@ -919,11 +933,15 @@ const Runners = (function() {
         if (!Vision.hasFreebieBadge(img)) return;
 
         Screen.withCurtainHidden(function(rawCapture) {
-            toast("🎁 Найден Freebie! Открываю магазин...");
-            if (!safeClick(COORDS.shopButton)) return;
-            sleep(500);
+            let cur = rawCapture();
+            if (!Vision.isShopOpen(cur)) {
+                toast("🎁 Найден Freebie! Открываю магазин...");
+                if (!safeClick(COORDS.shopButton)) return;
+                sleep(500);
+                cur = rawCapture();
+            }
 
-            let claimPos = Vision.findClaimButton(rawCapture());
+            let claimPos = Vision.findClaimButton(cur);
             for (let i = 0; i < 4 && !claimPos && !state.isPaused; i++) {
                 if (!Engine.isGameForeground(true)) return;
                 swipe(720, 2000, 720, 850, 320);
@@ -976,7 +994,6 @@ const Runners = (function() {
         return true;
     }
 
-    // v 2.5.2: поддержка двух режимов добивания (по порталам CV и фикс. удары без CV)
     function finishSurvivingOres() {
         if (!config.farmFinishOresEnabled || state.isPaused) return;
 
@@ -1034,13 +1051,17 @@ const Runners = (function() {
 
         if (Date.now() - state.lastFireSyncCheck > 8000) {
             let img = Screen.captureClean();
+            let wasBombOpen = Vision.isBombTabOpen(img);
             if (!checkWatchdog(img)) return;
-            if (Vision.detectFireMode(img) === "SLOW") {
+
+            // Если Watchdog закрывал постороннее окно (например, магазин), делаем свежий кадр
+            let freshImg = wasBombOpen ? img : Screen.captureClean();
+            if (Vision.detectFireMode(freshImg) === "SLOW") {
                 state.lastFireSyncCheck = Date.now();
             } else {
                 ensureFireMode("SLOW", false);
             }
-            checkFreebies(img);
+            checkFreebies(freshImg);
         }
         if (state.isPaused) return;
 
@@ -1113,7 +1134,7 @@ const Runners = (function() {
 
         if (!Vision.isEventOpen(img)) {
             if (Vision.isLootbugOpen(img)) handleLootbugPopup(img);
-            else if (Vision.isShopOpen(img)) { safeClick(COORDS.shopCloseX); sleep(380); }
+            else if (Vision.isShopOpen(img)) { safeClick(COORDS.shopCloseX); sleep(420); }
 
             img = Screen.captureClean();
             if (!Vision.isEventOpen(img)) {
@@ -1295,11 +1316,15 @@ const Engine = {
         if (syncFire) {
             let gen = ++state.fireSyncGeneration;
             threads.start(function() {
-                if (gen !== state.fireSyncGeneration || !Engine.isGameForeground(false)) return;
-                if (newMode === "EVENT") return toast("Режим: 🎄 Ивент");
-                let wanted = (newMode === "CHARGE") ? "ALL" : "SLOW";
-                if (Runners.ensureFireMode(wanted, true)) {
-                    toast("Режим: " + newMode + " (Fire " + wanted + ")");
+                try {
+                    if (gen !== state.fireSyncGeneration || !Engine.isGameForeground(false)) return;
+                    if (newMode === "EVENT") return toast("Режим: 🎄 Ивент");
+                    let wanted = (newMode === "CHARGE") ? "ALL" : "SLOW";
+                    if (Runners.ensureFireMode(wanted, true)) {
+                        toast("Режим: " + newMode + " (Fire " + wanted + ")");
+                    }
+                } catch (e) {
+                    console.error(e);
                 }
             });
         }
@@ -1658,110 +1683,120 @@ toast("авто бомбы " + APP_VERSION + " готовы (на паузе).")
 threads.start(function() {
     let lastTick = Date.now();
     while (true) {
-        sleep(1000);
-        let now = Date.now(), delta = now - lastTick;
-        lastTick = now;
-        if (state.isPaused) continue;
+        try {
+            sleep(1000);
+            let now = Date.now(), delta = now - lastTick;
+            lastTick = now;
+            if (state.isPaused) continue;
 
-        state.stats.activeMs += delta;
-        lifetimeStats.totalMs += delta;
+            state.stats.activeMs += delta;
+            lifetimeStats.totalMs += delta;
 
-        if (state.currentMode === "AUTO" && state.autoPhase === "FARM") state.autoFarmElapsedMs += delta;
-        if (state.currentMode === "EVENT" && state.eventHybridPhase === "EVENT" && config.eventHybridBombMinutes > 0) {
-            state.eventElapsedMs += delta;
+            if (state.currentMode === "AUTO" && state.autoPhase === "FARM") state.autoFarmElapsedMs += delta;
+            if (state.currentMode === "EVENT" && state.eventHybridPhase === "EVENT" && config.eventHybridBombMinutes > 0) {
+                state.eventElapsedMs += delta;
+            }
+
+            if (config.sleepTimerMinutes > 0 && (state.sleepElapsedMs += delta) >= config.sleepTimerMinutes * 60000) {
+                state.sleepElapsedMs = 0;
+                Engine.setPaused(true);
+                try { device.vibrate(400); } catch (e) {}
+                toast("🌙 Таймер сна: фарм завершён!");
+                continue;
+            }
+
+            if (Engine.isBatteryLow()) {
+                Engine.setPaused(true);
+                try { device.vibrate(400); } catch (e) {}
+                toast("🔋 Battery Guard: заряд ≤ " + config.batteryMinPercent + "% — пауза!");
+                continue;
+            }
+
+            if (now - state.lastLifetimeSaveMs >= 30000) {
+                Storage.saveLifetime();
+                state.lastLifetimeSaveMs = now;
+            }
+            Hud.updateTelemetry();
+        } catch (e) {
+            console.error(e);
         }
-
-        if (config.sleepTimerMinutes > 0 && (state.sleepElapsedMs += delta) >= config.sleepTimerMinutes * 60000) {
-            state.sleepElapsedMs = 0;
-            Engine.setPaused(true);
-            try { device.vibrate(400); } catch (e) {}
-            toast("🌙 Таймер сна: фарм завершён!");
-            continue;
-        }
-
-        if (Engine.isBatteryLow()) {
-            Engine.setPaused(true);
-            try { device.vibrate(400); } catch (e) {}
-            toast("🔋 Battery Guard: заряд ≤ " + config.batteryMinPercent + "% — пауза!");
-            continue;
-        }
-
-        if (now - state.lastLifetimeSaveMs >= 30000) {
-            Storage.saveLifetime();
-            state.lastLifetimeSaveMs = now;
-        }
-        Hud.updateTelemetry();
     }
 });
 
-// Главный рабочий поток
+// Главный рабочий поток (под защитой try/catch от зависаний)
 threads.start(function() {
     while (true) {
-        if (state.isPaused) { sleep(200); continue; }
-        if (!Engine.isGameForeground(true)) { sleep(300); continue; }
+        try {
+            if (state.isPaused) { sleep(200); continue; }
+            if (!Engine.isGameForeground(true)) { sleep(300); continue; }
 
-        if (state.currentMode === "EVENT") {
-            if (state.eventHybridPhase === "EVENT") {
-                Runners.runEventStep();
-                if (config.eventHybridBombMinutes > 0 && !state.isPaused &&
-                    state.eventElapsedMs >= config.eventHybridBombMinutes * 60000) {
-                    state.eventHybridPhase = "CHARGE";
-                    state.eventChargeDone = 0;
-                    state.lastFireSyncCheck = 0;
-                    toast("💣 Выход из Ивента для сброса бомб");
-                    Runners.exitEvent();
-                    Runners.checkLootbug();
+            if (state.currentMode === "EVENT") {
+                if (state.eventHybridPhase === "EVENT") {
+                    Runners.runEventStep();
+                    if (config.eventHybridBombMinutes > 0 && !state.isPaused &&
+                        state.eventElapsedMs >= config.eventHybridBombMinutes * 60000) {
+                        state.eventHybridPhase = "CHARGE";
+                        state.eventChargeDone = 0;
+                        state.lastFireSyncCheck = 0;
+                        toast("💣 Выход из Ивента для сброса бомб");
+                        Runners.exitEvent();
+                        Runners.checkLootbug();
+                        Hud.updateTelemetry();
+                    }
+                } else {
+                    Runners.runChargeCycle();
+                    if (!state.isPaused && ++state.eventChargeDone >= config.autoChargeCycles) {
+                        state.eventHybridPhase = "EVENT";
+                        state.eventElapsedMs = 0;
+                        state.eventChargeDone = 0;
+                        Runners.checkLootbug();
+                        toast("🎄 Возврат в Ивент");
+                    }
+                    Runners.checkFreebies();
                     Hud.updateTelemetry();
                 }
-            } else {
-                Runners.runChargeCycle();
-                if (!state.isPaused && ++state.eventChargeDone >= config.autoChargeCycles) {
-                    state.eventHybridPhase = "EVENT";
-                    state.eventElapsedMs = 0;
-                    state.eventChargeDone = 0;
-                    Runners.checkLootbug();
-                    toast("🎄 Возврат в Ивент");
-                }
-                Runners.checkFreebies();
-                Hud.updateTelemetry();
+                continue;
             }
-            continue;
-        }
 
-        if (state.currentMode === "FARM") {
-            Runners.runFarmStep();
-            Runners.checkLootbug();
-            Runners.checkFreebies();
-        } else if (state.currentMode === "CHARGE") {
-            Runners.runChargeCycle();
-            Runners.checkLootbug();
-            Runners.checkFreebies();
-        } else {
-            if (state.autoPhase === "FARM") {
+            if (state.currentMode === "FARM") {
                 Runners.runFarmStep();
                 Runners.checkLootbug();
                 Runners.checkFreebies();
-                if (!state.isPaused && state.autoFarmElapsedMs >= Math.max(1, config.autoFarmMinutes) * 60000) {
-                    state.autoPhase = "CHARGE";
-                    state.autoChargeDone = 0;
-                    state.lastFireSyncCheck = 0;
-                    toast("🔄 Авто-сброс бомб");
-                    Hud.updateTelemetry();
-                }
-            } else {
+            } else if (state.currentMode === "CHARGE") {
                 Runners.runChargeCycle();
-                if (!state.isPaused && ++state.autoChargeDone >= config.autoChargeCycles) {
-                    state.autoPhase = "FARM";
-                    state.autoFarmElapsedMs = 0;
-                    state.autoChargeDone = 0;
-                    state.lastFireSyncCheck = 0;
-                    Runners.ensureFireMode("SLOW", false);
-                    toast("💣 Возврат к Фарму");
-                }
                 Runners.checkLootbug();
                 Runners.checkFreebies();
-                Hud.updateTelemetry();
+            } else {
+                if (state.autoPhase === "FARM") {
+                    Runners.runFarmStep();
+                    Runners.checkLootbug();
+                    Runners.checkFreebies();
+                    if (!state.isPaused && state.autoFarmElapsedMs >= Math.max(1, config.autoFarmMinutes) * 60000) {
+                        state.autoPhase = "CHARGE";
+                        state.autoChargeDone = 0;
+                        state.lastFireSyncCheck = 0;
+                        toast("🔄 Авто-сброс бомб");
+                        Hud.updateTelemetry();
+                    }
+                } else {
+                    Runners.runChargeCycle();
+                    if (!state.isPaused && ++state.autoChargeDone >= config.autoChargeCycles) {
+                        state.autoPhase = "FARM";
+                        state.autoFarmElapsedMs = 0;
+                        state.autoChargeDone = 0;
+                        state.lastFireSyncCheck = 0;
+                        Runners.ensureFireMode("SLOW", false);
+                        toast("💣 Возврат к Фарму");
+                    }
+                    Runners.checkLootbug();
+                    Runners.checkFreebies();
+                    Hud.updateTelemetry();
+                }
             }
+        } catch (e) {
+            console.error(e);
+            toast("⚠ Восстановление цикла: " + e);
+            sleep(500);
         }
     }
 });
