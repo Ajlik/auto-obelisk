@@ -1,4 +1,4 @@
-// авто бомбы v 2.5.3 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.6 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -7,22 +7,20 @@ if (!requestScreenCapture(false)) {
 }
 
 // ============================================================================
-// 1. КОНСТАНТЫ, КООРДИНАТЫ И ГЛОБАЛЬНОЕ СОСТОЯНИЕ
+// 1. КОНСТАНТЫ, КООРДИНАТЫ И СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.5.3";
+const APP_VERSION = "v 2.6";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
 
 const COORDS = {
-    // Вкладки и управление огнём
     tabBombs:            { x: 1291, y: 2595 },
     tabItems:            { x: 1291, y: 2792 },
     fireModeToggle:      { x: 1074, y: 2670 },
     actionButton:        { x: 1035, y: 2802 },
     mineCenter:          { x: 720,  y: 1280 },
-    // Бомбы и предметы
     bombOfPlenty:        { x: 497,  y: 2502 },
     transmuterBomb:      { x: 1106, y: 2514 },
     gemBomb:             { x: 193,  y: 2333 },
@@ -31,14 +29,12 @@ const COORDS = {
     d20Bomb:             { x: 649,  y: 2333 },
     infinityBomb:        { x: 954,  y: 2505 },
     chargeMagnet:        { x: 800,  y: 2365 },
-    // Магазин и жуки (Lootbug)
     shopButton:          { x: 1209, y: 2964 },
     shopCloseX:          { x: 892,  y: 2964 },
     lootbugSpot:         { x: 1075, y: 1510 },
     lootbugBuyChecked:   { x: 621,  y: 1410 },
     lootbugCloseBotX:    { x: 719,  y: 2944 },
     lootbugCloseTopX:    { x: 1237, y: 693  },
-    // Ивент
     eventButton:         { x: 1340, y: 1905 },
     eventCloseX:         { x: 892,  y: 2964 },
     eventTabFight:       { x: 144,  y: 2770 },
@@ -53,7 +49,7 @@ const DEFAULT_SETTINGS = {
     floorRespawnDelay: 400,
     clickDelay: 110,
     farmFinishOresEnabled: true,
-    farmFinishMode: "PORTAL",         // "PORTAL" (CV с Войд-дроном) | "FIXED" (фикс. удары без CV)
+    farmFinishMode: "PORTAL",         // "PORTAL" | "FIXED"
     farmFinishFixedTaps: 6,
     farmFinishMaxSec: 5,
     farmFinishTapDelayMs: 50,
@@ -66,7 +62,7 @@ const DEFAULT_SETTINGS = {
     lootbugCheckIntervalSec: 20,
     lootbugBuyChecked: true,
     oledCurtainEnabled: true,
-    oledCurtainOpacity: 95,           // 85, 92, 95, 98, 100
+    oledCurtainOpacity: 95,
     dimScreenEnabled: true,
     autoCollapseOnStart: true,
     safetyCheckEnabled: true,
@@ -90,8 +86,8 @@ const DEFAULT_LIFETIME = {
 
 const state = {
     isPaused: true,
-    isCollapsed: false,
-    currentMode: "AUTO",          // "FARM" | "CHARGE" | "AUTO" | "EVENT"
+    isDrawerOpen: true,
+    currentMode: "AUTO",
     autoPhase: "FARM",
     autoFarmElapsedMs: 0,
     autoChargeDone: 0,
@@ -184,6 +180,8 @@ const Storage = (function() {
         lifetime[k] = (savedLife && typeof savedLife[k] === "number") ? savedLife[k] : 0;
     }
 
+    const defaultHudX = Math.max(0, Math.round((device.width - 384 * DENSITY) / 2));
+
     return {
         getProfiles: () => profiles,
         getActiveProfile: () => activeProfile,
@@ -216,6 +214,17 @@ const Storage = (function() {
         resetLifetime: function() {
             for (let k in DEFAULT_LIFETIME) lifetime[k] = 0;
             this.saveLifetime();
+        },
+        getHudPos: function() {
+            return db.get("hudPos", { x: defaultHudX, y: 4 });
+        },
+        saveHudPos: function(x, y) {
+            db.put("hudPos", { x: Math.round(x), y: Math.round(y) });
+        },
+        resetHudPos: function() {
+            let p = { x: defaultHudX, y: 4 };
+            db.put("hudPos", p);
+            return p;
         }
     };
 })();
@@ -258,7 +267,6 @@ const Screen = (function() {
         setCurtainVisible(!state.isPaused && config.oledCurtainEnabled && tempHideDepth === 0);
     }
 
-    // Жёсткая проверка размеров и валидности кадра защищает от вылетов images.pixel
     function rawCapture() {
         try {
             let img = captureScreen();
@@ -329,7 +337,7 @@ const Screen = (function() {
 })();
 
 // ============================================================================
-// 4. ПЛАВАЮЩИЙ ИНТЕРФЕЙС (Hud)
+// 4. ВЕРХНЯЯ ПАНЕЛЬ HUD С ВЫРЕЗОМ ПОД КАМЕРУ (Hud)
 // ============================================================================
 
 function formatDuration(secFloat) {
@@ -357,115 +365,114 @@ const Hud = (function() {
     }
 
     let win = floaty.window(
-        <vertical id="rootBox" padding="8dp">
-            <vertical id="panelExpanded" w="142dp">
-                <horizontal gravity="center_vertical" marginBottom="6dp">
-                    <text id="dragHandle" text="⠿ v 2.5.3" textSize="10sp" textColor="#94A3B8" gravity="center_vertical" layout_weight="1" h="24dp"/>
-                    <button id="btnCurtain" text="🌑" textSize="11sp" textColor="#FFFFFF" w="28dp" h="24dp" padding="0dp" marginRight="4dp"/>
-                    <button id="btnCollapse" text="➖" textSize="10sp" textColor="#E2E8F0" w="28dp" h="24dp" padding="0dp"/>
+        <vertical id="rootBox" w="384dp">
+            <!-- Верхняя строка: два крыла слева и справа от фронтальной камеры -->
+            <horizontal id="topBar" w="384dp" gravity="center_vertical">
+                <horizontal id="leftWing" w="156dp" h="32dp" padding="3dp" gravity="center_vertical">
+                    <text id="dragHandle" text="⠿" textSize="13sp" textColor="#94A3B8" gravity="center" w="20dp" h="26dp"/>
+                    <button id="btnToggle" text="▶" textSize="11sp" textColor="#FFFFFF" gravity="center" w="34dp" h="26dp" padding="0dp" marginRight="3dp"/>
+                    <button id="btnMode" text="💣 Фарм" textSize="10sp" textColor="#FFFFFF" gravity="center" layout_weight="1" h="26dp" padding="0dp"/>
                 </horizontal>
 
-                <vertical id="cardStats" padding="6dp" marginBottom="6dp">
-                    <horizontal gravity="center_vertical" marginBottom="2dp">
-                        <text id="txtStatusDot" text="● ПАУЗА" textSize="9sp" textColor="#F59E0B" layout_weight="1"/>
-                        <text id="txtTimer" text="00:00:00" textSize="9sp" textColor="#E2E8F0"/>
-                    </horizontal>
-                    <text id="txtProfile" text="📌 Профиль" textSize="9sp" textColor="#93C5FD" maxLines="1" ellipsize="end" marginBottom="2dp"/>
-                    <text id="txtStats" text="💣0  ⚡0  🪲0  🎁0" textSize="9sp" textColor="#CBD5E1" gravity="center" marginBottom="2dp"/>
-                    <text id="txtSleepInfo" text="" textSize="8sp" textColor="#FBBF24" gravity="center" visibility="gone" marginBottom="2dp"/>
-                    <text id="txtAutoInfo" text="Режим" textSize="9sp" textColor="#5EEAD4" gravity="center"/>
-                    <frame id="progressBg" w="126dp" h="5dp" marginTop="3dp">
-                        <view id="progressFill" w="0dp" h="5dp"/>
-                    </frame>
-                </vertical>
+                <!-- Прозрачный вырез ровно под фронтальную камеру -->
+                <view id="camGap" w="60dp" h="32dp"/>
 
-                <button id="btnToggle" text="▶ Старт" textSize="11sp" textColor="#FFFFFF" w="142dp" h="32dp" padding="0dp" marginBottom="5dp"/>
-                <button id="btnMode" text="🔄 Авто-цикл" textSize="11sp" textColor="#FFFFFF" w="142dp" h="32dp" padding="0dp" marginBottom="5dp"/>
-
-                <horizontal marginBottom="5dp">
-                    <button id="btnProfiles" text="🎛 Проф." textSize="10sp" textColor="#FFFFFF" w="69dp" h="30dp" padding="0dp" marginRight="4dp"/>
-                    <button id="btnSettings" text="⚙ Настр." textSize="10sp" textColor="#FFFFFF" w="69dp" h="30dp" padding="0dp"/>
+                <horizontal id="rightWing" w="168dp" h="32dp" padding="3dp" gravity="center_vertical">
+                    <button id="btnCurtain" text="🌑" textSize="11sp" textColor="#FFFFFF" gravity="center" w="30dp" h="26dp" padding="0dp" marginRight="3dp"/>
+                    <button id="btnDrawer" text="📊" textSize="11sp" textColor="#FFFFFF" gravity="center" w="30dp" h="26dp" padding="0dp" marginRight="3dp"/>
+                    <button id="btnProfiles" text="🎛" textSize="11sp" textColor="#FFFFFF" gravity="center" w="30dp" h="26dp" padding="0dp" marginRight="3dp"/>
+                    <button id="btnSettings" text="⚙" textSize="11sp" textColor="#FFFFFF" gravity="center" w="30dp" h="26dp" padding="0dp" marginRight="3dp"/>
+                    <button id="btnExit" text="✖" textSize="10sp" textColor="#FECACA" gravity="center" w="30dp" h="26dp" padding="0dp"/>
                 </horizontal>
-
-                <button id="btnExit" text="✖ Выход" textSize="10sp" textColor="#FECACA" w="142dp" h="28dp" padding="0dp"/>
-            </vertical>
-
-            <horizontal id="panelPill" visibility="gone" gravity="center_vertical" padding="2dp">
-                <text id="pillDrag" text="⠿" textSize="13sp" textColor="#94A3B8" gravity="center" w="24dp" h="32dp"/>
-                <button id="btnPillToggle" text="▶" textSize="12sp" textColor="#FFFFFF" w="36dp" h="32dp" padding="0dp" marginRight="4dp"/>
-                <button id="btnPillCurtain" text="🌑" textSize="11sp" textColor="#FFFFFF" w="32dp" h="32dp" padding="0dp" marginRight="4dp"/>
-                <button id="btnExpand" text="⛶" textSize="12sp" textColor="#E2E8F0" w="32dp" h="32dp" padding="0dp"/>
             </horizontal>
+
+            <!-- Выдвижная строка телеметрии (сворачивается под верхнюю панель) -->
+            <vertical id="drawerCard" w="384dp" padding="6dp" marginTop="3dp">
+                <horizontal gravity="center_vertical" marginBottom="2dp">
+                    <text id="txtStatusDot" text="● ПАУЗА" textSize="9sp" textColor="#F59E0B" marginRight="6dp"/>
+                    <text id="txtProfile" text="📌 Профиль" textSize="9sp" textColor="#93C5FD" layout_weight="1" maxLines="1" ellipsize="end"/>
+                    <text id="txtSleepInfo" text="" textSize="9sp" textColor="#FBBF24" visibility="gone" marginRight="8dp"/>
+                    <text id="txtTimer" text="00:00:00" textSize="9sp" textColor="#E2E8F0"/>
+                </horizontal>
+                <horizontal gravity="center_vertical">
+                    <text id="txtStats" text="💣0  ⚡0  🪲0  🎁0" textSize="9sp" textColor="#CBD5E1" layout_weight="1"/>
+                    <text id="txtAutoInfo" text="Режим" textSize="9sp" textColor="#5EEAD4"/>
+                </horizontal>
+                <frame id="progressBg" w="372dp" h="4dp" marginTop="3dp">
+                    <view id="progressFill" w="0dp" h="4dp"/>
+                </frame>
+            </vertical>
         </vertical>
     );
 
-    win.setPosition(20, 360);
+    let pos = Storage.getHudPos();
+    win.setPosition(pos.x, pos.y);
 
     ui.run(() => {
-        setRoundedBg(win.rootBox, "#E60F172A", 14, "#334155");
-        setRoundedBg(win.cardStats, "#1E293B", 10, "#334155");
-        setRoundedBg(win.progressBg, "#334155", 3);
-        setRoundedBg(win.progressFill, "#14B8A6", 3);
-        setRoundedBg(win.btnCollapse, "#334155", 8);
-        setRoundedBg(win.btnProfiles, "#475569", 9);
-        setRoundedBg(win.btnSettings, "#334155", 9);
-        setRoundedBg(win.btnExit, "#7F1D1D", 9, "#991B1B");
-        setRoundedBg(win.btnExpand, "#334155", 9);
+        setRoundedBg(win.leftWing, "#E60F172A", 11, "#334155");
+        setRoundedBg(win.rightWing, "#E60F172A", 11, "#334155");
+        setRoundedBg(win.drawerCard, "#E60F172A", 11, "#334155");
+        setRoundedBg(win.progressBg, "#334155", 2);
+        setRoundedBg(win.progressFill, "#14B8A6", 2);
+        setRoundedBg(win.btnProfiles, "#475569", 8);
+        setRoundedBg(win.btnSettings, "#334155", 8);
+        setRoundedBg(win.btnExit, "#7F1D1D", 8, "#991B1B");
     });
 
-    function attachDrag(view) {
+    // Перетаскивание верхней панели с сохранением позиции
+    (function() {
         let sx = 0, sy = 0, wx = 0, wy = 0;
-        view.setOnTouchListener((v, ev) => {
-            if (ev.getAction() === ev.ACTION_DOWN) {
+        win.dragHandle.setOnTouchListener((v, ev) => {
+            let act = ev.getAction();
+            if (act === ev.ACTION_DOWN) {
                 sx = ev.getRawX(); sy = ev.getRawY();
                 wx = win.getX(); wy = win.getY();
-            } else if (ev.getAction() === ev.ACTION_MOVE) {
+            } else if (act === ev.ACTION_MOVE) {
                 win.setPosition(wx + (ev.getRawX() - sx), wy + (ev.getRawY() - sy));
+            } else if (act === ev.ACTION_UP) {
+                Storage.saveHudPos(win.getX(), win.getY());
             }
             return true;
         });
-    }
-    attachDrag(win.dragHandle);
-    attachDrag(win.pillDrag);
+    })();
 
     let lastFillColor = "";
     let lastFillWidth = -1;
 
     return {
         win: win,
-        setCollapsed: function(collapse) {
-            state.isCollapsed = collapse;
+        setPosition: function(x, y) {
+            win.setPosition(x, y);
+        },
+        setDrawerOpen: function(open) {
+            state.isDrawerOpen = open;
             ui.run(() => {
-                win.panelExpanded.setVisibility(collapse ? 8 : 0);
-                win.panelPill.setVisibility(collapse ? 0 : 8);
+                win.drawerCard.setVisibility(open ? 0 : 8);
+                setRoundedBg(win.btnDrawer, open ? "#0284C7" : "#334155", 8);
             });
         },
         updateCurtainBtn: function() {
             ui.run(() => {
                 if (config.oledCurtainEnabled) {
                     win.btnCurtain.setText("🌑");
-                    win.btnPillCurtain.setText("🌑");
                     setRoundedBg(win.btnCurtain, "#312E81", 8, "#6366F1");
-                    setRoundedBg(win.btnPillCurtain, "#312E81", 9, "#6366F1");
                 } else {
                     win.btnCurtain.setText("☀");
-                    win.btnPillCurtain.setText("☀");
                     setRoundedBg(win.btnCurtain, "#334155", 8);
-                    setRoundedBg(win.btnPillCurtain, "#334155", 9);
                 }
             });
         },
         updateModeBtn: function() {
             ui.run(() => {
                 const map = {
-                    FARM:   { text: "💣 Фарм",      bg: "#2563EB" },
-                    CHARGE: { text: "⚡ Зарядка",   bg: "#7C3AED" },
-                    AUTO:   { text: "🔄 Авто-цикл", bg: "#0D9488" },
-                    EVENT:  { text: "🎄 Ивент",     bg: "#BE185D" }
+                    FARM:   { text: "💣 Фарм",   bg: "#2563EB" },
+                    CHARGE: { text: "⚡ Заряд",  bg: "#7C3AED" },
+                    AUTO:   { text: "🔄 Авто",   bg: "#0D9488" },
+                    EVENT:  { text: "🎄 Ивент",  bg: "#BE185D" }
                 };
                 let m = map[state.currentMode] || map.AUTO;
                 win.btnMode.setText(m.text);
-                setRoundedBg(win.btnMode, m.bg, 9);
+                setRoundedBg(win.btnMode, m.bg, 8);
             });
             this.updateTelemetry();
         },
@@ -474,17 +481,13 @@ const Hud = (function() {
                 if (paused) {
                     win.txtStatusDot.setText("● ПАУЗА");
                     win.txtStatusDot.setTextColor(colors.parseColor("#F59E0B"));
-                    win.btnToggle.setText("▶ Старт");
-                    win.btnPillToggle.setText("▶");
-                    setRoundedBg(win.btnToggle, "#D97706", 9);
-                    setRoundedBg(win.btnPillToggle, "#D97706", 9);
+                    win.btnToggle.setText("▶");
+                    setRoundedBg(win.btnToggle, "#D97706", 8);
                 } else {
                     win.txtStatusDot.setText("● РАБОТА");
                     win.txtStatusDot.setTextColor(colors.parseColor("#10B981"));
-                    win.btnToggle.setText("⏸ Пауза");
-                    win.btnPillToggle.setText("⏸");
-                    setRoundedBg(win.btnToggle, "#059669", 9);
-                    setRoundedBg(win.btnPillToggle, "#059669", 9);
+                    win.btnToggle.setText("⏸");
+                    setRoundedBg(win.btnToggle, "#059669", 8);
                 }
             });
         },
@@ -495,11 +498,11 @@ const Hud = (function() {
                 win.txtTimer.setText(formatDuration(s.activeMs / 1000));
                 win.txtStats.setText(state.currentMode === "EVENT"
                     ? ("🎄" + s.eventOres + "  ❄" + s.eventFlakes + "  🪲" + s.lootbugs + "  🎁" + s.freebies)
-                    : ("💣" + s.farmThrows + "  ⚡" + s.chargeCycles + "  🪲" + s.lootbugs + "  🎁" + s.freebies));
+                    : ("💣" + s.farmThrows + " (⛏" + s.farmFinished + ")  ⚡" + s.chargeCycles + "  🪲" + s.lootbugs + "  🎁" + s.freebies));
 
                 if (config.sleepTimerMinutes > 0) {
                     let rem = Math.max(0, (config.sleepTimerMinutes * 60000 - state.sleepElapsedMs) / 1000);
-                    win.txtSleepInfo.setText("🌙 Сон через " + formatDuration(rem));
+                    win.txtSleepInfo.setText("🌙 " + formatDuration(rem));
                     win.txtSleepInfo.setVisibility(0);
                 } else {
                     win.txtSleepInfo.setVisibility(8);
@@ -511,7 +514,7 @@ const Hud = (function() {
                     if (state.autoPhase === "FARM") {
                         pct = Math.min(1, state.autoFarmElapsedMs / targetMs);
                         fillColor = "#14B8A6";
-                        infoText = "⏳ Сброс через " + formatMMSS(Math.max(0, (targetMs - state.autoFarmElapsedMs) / 1000));
+                        infoText = "⏳ Сброс: " + formatMMSS(Math.max(0, (targetMs - state.autoFarmElapsedMs) / 1000));
                     } else {
                         pct = 1;
                         fillColor = "#A855F7";
@@ -524,25 +527,25 @@ const Hud = (function() {
                         let targetMs = config.eventHybridBombMinutes * 60000;
                         if (state.eventHybridPhase === "EVENT") {
                             pct = Math.min(1, state.eventElapsedMs / targetMs);
-                            infoText = "⏳ Бомбы через " + formatMMSS(Math.max(0, (targetMs - state.eventElapsedMs) / 1000));
+                            infoText = "⏳ Бомбы: " + formatMMSS(Math.max(0, (targetMs - state.eventElapsedMs) / 1000));
                         } else {
                             fillColor = "#A855F7";
                             infoText = "⚡ Сброс (" + (state.eventChargeDone + 1) + "/" + config.autoChargeCycles + ")";
                         }
                     } else {
-                        infoText = "🎄 Режим: Ивент 24/7";
+                        infoText = "🎄 Ивент 24/7";
                     }
                 } else {
-                    infoText = (state.currentMode === "FARM") ? "Режим: Фарм (Slow)" : "Режим: Зарядка (All)";
+                    infoText = (state.currentMode === "FARM") ? "Фарм (Slow)" : "Зарядка (All)";
                 }
 
                 win.txtAutoInfo.setText(infoText);
 
                 if (lastFillColor !== fillColor) {
-                    setRoundedBg(win.progressFill, fillColor, 3);
+                    setRoundedBg(win.progressFill, fillColor, 2);
                     lastFillColor = fillColor;
                 }
-                let maxW = win.progressBg.getWidth() || Math.round(126 * DENSITY);
+                let maxW = win.progressBg.getWidth() || Math.round(372 * DENSITY);
                 let targetW = Math.round(maxW * pct);
                 if (lastFillWidth !== targetW) {
                     let lp = win.progressFill.getLayoutParams();
@@ -620,9 +623,7 @@ const Vision = (function() {
                             break;
                         }
                     }
-                    if (!merged) {
-                        targets.push({ x: x, y: y, hits: 1 });
-                    }
+                    if (!merged) targets.push({ x: x, y: y, hits: 1 });
                 }
             }
         }
@@ -640,9 +641,7 @@ const Vision = (function() {
         let hits = 0;
         for (let y = y1; y <= y2; y += 16) {
             for (let x = x1; x <= x2; x += 16) {
-                if (isPurplePortalPixel(images.pixel(img, x, y))) {
-                    if (++hits >= 2) return true;
-                }
+                if (isPurplePortalPixel(images.pixel(img, x, y)) && ++hits >= 2) return true;
             }
         }
         return false;
@@ -736,7 +735,6 @@ const Vision = (function() {
         return r < 75 && g > 145 && b < 115 && (g - r) > 85;
     }
 
-    // v 2.5.3: безопасный попиксельный поиск кнопки Claim (без images.findColor)
     function findClaimButton(img) {
         if (!img) return null;
         for (let y = 420; y <= 2730; y += 12) {
@@ -1054,7 +1052,6 @@ const Runners = (function() {
             let wasBombOpen = Vision.isBombTabOpen(img);
             if (!checkWatchdog(img)) return;
 
-            // Если Watchdog закрывал постороннее окно (например, магазин), делаем свежий кадр
             let freshImg = wasBombOpen ? img : Screen.captureClean();
             if (Vision.detectFireMode(freshImg) === "SLOW") {
                 state.lastFireSyncCheck = Date.now();
@@ -1251,7 +1248,7 @@ const Runners = (function() {
 })();
 
 // ============================================================================
-// 7. ДВИЖОК, ТАЙМЕРЫ И МЕНЮ (Engine & Menus)
+// 7. ДВИЖОК (Engine) И УПРОЩЁННЫЕ НАСТРОЙКИ С ХЛЕБНЫМИ КРОШКАМИ (Menus)
 // ============================================================================
 
 const Engine = {
@@ -1285,7 +1282,7 @@ const Engine = {
             Screen.dim();
         }
         Hud.setPausedUI(paused);
-        if (config.autoCollapseOnStart) Hud.setCollapsed(!paused);
+        if (config.autoCollapseOnStart) Hud.setDrawerOpen(paused);
         Hud.updateTelemetry();
     },
     toggleRun: function() {
@@ -1339,13 +1336,16 @@ const Engine = {
 
 const Menus = (function() {
     const modeLabel = (m) => ({ FARM: "💣 Фарм", CHARGE: "⚡ Зарядка", AUTO: "🔄 Авто-цикл", EVENT: "🎄 Ивент" }[m] || m);
-    const cherryLabel = (t) => ({ GEM: "💎 Gem Bomb", D20: "🎲 D20 Bomb", BATTERY: "🔋 Battery Bomb" }[t || config.cherryTarget]);
+    const cherryLabel = (t) => ({ GEM: "💎 Gem", D20: "🎲 D20", BATTERY: "🔋 Battery" }[t || config.cherryTarget]);
 
-    function promptInt(title, key, minVal, maxVal) {
-        let val = dialogs.rawInput(title, String(config[key]));
+    function promptInt(breadcrumb, label, key, minVal, maxVal) {
+        let val = dialogs.rawInput(breadcrumb + " › " + label, String(config[key]));
         if (val === null) return false;
         let num = parseInt(val, 10);
-        if (isNaN(num) || num < minVal || (maxVal !== undefined && num > maxVal)) return false;
+        if (isNaN(num) || num < minVal || (maxVal !== undefined && num > maxVal)) {
+            toast("Введите число от " + minVal + (maxVal !== undefined ? (" до " + maxVal) : ""));
+            return false;
+        }
         config[key] = num;
         Storage.syncActiveConfig();
         Hud.updateTelemetry();
@@ -1355,6 +1355,155 @@ const Menus = (function() {
     function toggleKey(key) {
         config[key] = !config[key];
         Storage.syncActiveConfig();
+    }
+
+    // Унифицированное описание всех настроек (используется и в страницах, и в Поиске)
+    const ALL_SETTINGS = [
+        // --- Фарм ---
+        { cat: "FARM", kw: "кирка добивать руду", label: () => "⛏ Добивать руду киркой: " + (config.farmFinishOresEnabled ? "ВКЛ" : "ВЫКЛ"),
+          action: () => toggleKey("farmFinishOresEnabled") },
+        { cat: "FARM", kw: "метод порталы фикс", label: () => "⚙ Метод добивания: " + (config.farmFinishMode === "FIXED" ? "🔨 Фикс. удары" : "🔮 По порталам"),
+          action: () => { config.farmFinishMode = (config.farmFinishMode === "PORTAL") ? "FIXED" : "PORTAL"; Storage.syncActiveConfig(); } },
+        { cat: "FARM", kw: "ударов фикс кирка", label: () => "🔨 Ударов в Фикс-режиме: " + config.farmFinishFixedTaps + " шт.",
+          action: (bc) => promptInt(bc, "Ударов киркой после бомб (1–30)", "farmFinishFixedTaps", 1, 30) },
+        { cat: "FARM", kw: "серия ударов лимит пауза кирки", label: () => "👆 Серия (CV): " + config.farmFinishBurstTaps + " шт. | Лимит: " + config.farmFinishMaxSec + "с | Пауза: " + config.farmFinishTapDelayMs + "мс",
+          action: (bc) => {
+              let sub = dialogs.select(bc + " › Параметры кирки (CV)", [
+                  "👆 Ударов за серию: " + config.farmFinishBurstTaps + " шт. (1–5)",
+                  "⏱ Лимит добивания на этаж: " + config.farmFinishMaxSec + " сек",
+                  "⚡ Скорость ударов кирки: " + config.farmFinishTapDelayMs + " мс",
+                  "⬅ Назад"
+              ]);
+              if (sub === 0) promptInt(bc, "Ударов за серию (1–5)", "farmFinishBurstTaps", 1, 5);
+              else if (sub === 1) promptInt(bc, "Лимит на этаж (сек)", "farmFinishMaxSec", 1, 30);
+              else if (sub === 2) promptInt(bc, "Пауза ударов (мс)", "farmFinishTapDelayMs", 30, 300);
+          } },
+        { cat: "FARM", kw: "пауза этажа возрождение задержка", label: () => "⏱ Пауза этажа (Фарм): " + config.floorRespawnDelay + " мс",
+          action: (bc) => promptInt(bc, "Пауза этажа (мс)", "floorRespawnDelay", 0) },
+
+        // --- Зарядка и Авто-цикл ---
+        { cat: "CHARGE", kw: "черри цель battery gem d20", label: () => "🍒 Цель Cherry Bomb: " + cherryLabel(),
+          action: (bc) => {
+              let t = ["BATTERY", "GEM", "D20"], tc = dialogs.select(bc + " › Цель Cherry", ["🔋 Battery (кап бомб)", "💎 Gem (гемы)", "🎲 D20"]);
+              if (tc >= 0) { config.cherryTarget = t[tc]; Storage.syncActiveConfig(); }
+          } },
+        { cat: "CHARGE", kw: "комбо повторов связка", label: () => "🔁 Повторов комбо: " + config.comboRepeats + " раз",
+          action: (bc) => promptInt(bc, "Повторов Cherry → Цель → D20", "comboRepeats", 1) },
+        { cat: "CHARGE", kw: "магнит charge magnet кликов", label: () => "🧲 Кликов по магниту: " + config.magnetClicks + " шт.",
+          action: (bc) => promptInt(bc, "Кликов по Charge Magnet", "magnetClicks", 1) },
+        { cat: "CHARGE", kw: "выстрелов задержка кликов", label: () => "🎯 Выстрелов: " + config.shotsPerBomb + " | Задержка: " + config.clickDelay + " мс",
+          action: (bc) => {
+              let sub = dialogs.select(bc + " › Темп Зарядки", [
+                  "🎯 Выстрелов на бомбу: " + config.shotsPerBomb + " шт.",
+                  "⚡ Задержка между кликами: " + config.clickDelay + " мс",
+                  "⬅ Назад"
+              ]);
+              if (sub === 0) promptInt(bc, "Выстрелов на бомбу", "shotsPerBomb", 1);
+              else if (sub === 1) promptInt(bc, "Задержка кликов (мс)", "clickDelay", 40);
+          } },
+        { cat: "CHARGE", kw: "авто цикл минут фарма сброс", label: () => "⏳ Авто-цикл: " + config.autoFarmMinutes + " мин Фарма → " + config.autoChargeCycles + " Зарядк.",
+          action: (bc) => {
+              if (promptInt(bc, "Минут Фарма до сброса", "autoFarmMinutes", 1)) {
+                  promptInt(bc, "Циклов Зарядки за сброс", "autoChargeCycles", 1);
+              }
+          } },
+
+        // --- Ивент ---
+        { cat: "EVENT", kw: "ивент руды собирать", label: () => "⛏ Собирать руды на поле: " + (config.eventCollectOres ? "ВКЛ" : "ВЫКЛ"),
+          action: () => toggleKey("eventCollectOres") },
+        { cat: "EVENT", kw: "ивент способ свайп тап", label: () => "👆 Способ добычи: " + (config.eventOreSwipeMode ? "Свайп" : "Умный тап (CV)"),
+          action: () => toggleKey("eventOreSwipeMode") },
+        { cat: "EVENT", kw: "ивент снежинки ловить", label: () => "❄ Ловить снежинки: " + (config.eventCatchSnowflakes ? "ВКЛ" : "ВЫКЛ"),
+          action: () => toggleKey("eventCatchSnowflakes") },
+        { cat: "EVENT", kw: "ивент seasonal сворачивать", label: () => "📌 Сворачивать Seasonal: " + (config.eventAutoCollapseSeasonal ? "ВКЛ" : "ВЫКЛ"),
+          action: () => toggleKey("eventAutoCollapseSeasonal") },
+        { cat: "EVENT", kw: "ивент гибрид бомбы минут", label: () => "💣 Гибрид с бомбами: " + (config.eventHybridBombMinutes > 0 ? config.eventHybridBombMinutes + " мин" : "ВЫКЛ (24/7)"),
+          action: (bc) => { if (promptInt(bc, "Выходить на бомбы раз в (мин, 0 = выкл)", "eventHybridBombMinutes", 0)) state.eventElapsedMs = 0; } },
+        { cat: "EVENT", kw: "ивент задержка пауза поля", label: () => "⏱ Пауза скана поля: " + config.eventLoopDelayMs + " мс",
+          action: (bc) => promptInt(bc, "Пауза цикла Ивента (мс, от 100)", "eventLoopDelayMs", 100) },
+
+        // --- Freebies и Жуки ---
+        { cat: "SMART", kw: "фриби подарки магазин freebies", label: () => "🎁 Авто-сбор Freebies: " + (config.autoFreebiesEnabled ? "ВКЛ (" + config.freebieCheckIntervalSec + "с)" : "ВЫКЛ"),
+          action: (bc) => {
+              toggleKey("autoFreebiesEnabled");
+              if (config.autoFreebiesEnabled) promptInt(bc, "Интервал проверки магазина (сек)", "freebieCheckIntervalSec", 5);
+          } },
+        { cat: "SMART", kw: "жуки lootbug охота", label: () => "🪲 Охота на жуков: " + (config.autoLootbugEnabled ? "ВКЛ (" + config.lootbugCheckIntervalSec + "с)" : "ВЫКЛ"),
+          action: (bc) => {
+              toggleKey("autoLootbugEnabled");
+              if (config.autoLootbugEnabled) promptInt(bc, "Интервал проверки жука (сек)", "lootbugCheckIntervalSec", 5);
+          } },
+        { cat: "SMART", kw: "жуки buy checked гемы покупка", label: () => "💎 Нажимать Buy Checked: " + (config.lootbugBuyChecked ? "ВКЛ" : "ВЫКЛ"),
+          action: () => toggleKey("lootbugBuyChecked") },
+
+        // --- Экран, OLED и Защита ---
+        { cat: "SCREEN", kw: "шторка олед затемнение oled", label: () => "🌑 OLED-шторка: " + (config.oledCurtainEnabled ? "ВКЛ (" + config.oledCurtainOpacity + "%)" : "ВЫКЛ"),
+          action: () => { toggleKey("oledCurtainEnabled"); Hud.updateCurtainBtn(); } },
+        { cat: "SCREEN", kw: "плотность прозрачность шторки", label: () => "🌗 Плотность шторки: " + config.oledCurtainOpacity + "%",
+          action: (bc) => {
+              let ops = [85, 92, 95, 98, 100], oc = dialogs.select(bc + " › Плотность шторки", ["85%", "92%", "95%", "98%", "100% (полностью чёрный)"]);
+              if (oc >= 0) { config.oledCurtainOpacity = ops[oc]; Storage.syncActiveConfig(); }
+          } },
+        { cat: "SCREEN", kw: "яркость подсветка экран 1/255", label: () => "🔅 Яркость 1/255: " + (config.dimScreenEnabled ? "ВКЛ" : "ВЫКЛ"),
+          action: () => toggleKey("dimScreenEnabled") },
+        { cat: "SCREEN", kw: "сворачивать панель статистика старт", label: () => "📊 Скрывать статистику при Старте: " + (config.autoCollapseOnStart ? "ВКЛ" : "ВЫКЛ"),
+          action: () => toggleKey("autoCollapseOnStart") },
+        { cat: "SCREEN", kw: "батарея заряд battery guard", label: () => "🔋 Battery Guard: " + (config.batteryGuardEnabled ? "ВКЛ (≤ " + config.batteryMinPercent + "%)" : "ВЫКЛ"),
+          action: (bc) => {
+              toggleKey("batteryGuardEnabled");
+              if (config.batteryGuardEnabled) promptInt(bc, "Порог заряда батареи (%)", "batteryMinPercent", 5, 95);
+          } },
+        { cat: "SCREEN", kw: "сон таймер sleep выключение", label: () => "🌙 Таймер сна: " + (config.sleepTimerMinutes > 0 ? config.sleepTimerMinutes + " мин" : "ВЫКЛ"),
+          action: (bc) => { if (promptInt(bc, "Автопауза через (мин, 0 = выкл)", "sleepTimerMinutes", 0)) state.sleepElapsedMs = 0; } },
+        { cat: "SCREEN", kw: "watchdog сторож вне игры защита", label: () => "🛡 Watchdog (" + (config.watchdogEnabled ? "ВКЛ" : "ВЫКЛ") + ") и Вне игры (" + (config.safetyCheckEnabled ? "ВКЛ" : "ВЫКЛ") + ")",
+          action: (bc) => {
+              let sub = dialogs.select(bc + " › Безопасность", [
+                  "🛡 Watchdog (закрытие лишних окон): " + (config.watchdogEnabled ? "ВКЛ" : "ВЫКЛ"),
+                  "🔁 Попыток Watchdog до паузы: " + config.watchdogMaxRetries,
+                  "📱 Автопауза при сворачивании игры: " + (config.safetyCheckEnabled ? "ВКЛ" : "ВЫКЛ"),
+                  "⬅ Назад"
+              ]);
+              if (sub === 0) toggleKey("watchdogEnabled");
+              else if (sub === 1) promptInt(bc, "Попыток Watchdog до паузы", "watchdogMaxRetries", 1);
+              else if (sub === 2) toggleKey("safetyCheckEnabled");
+          } }
+    ];
+
+    function openCategory(catId, breadcrumb, backTitle) {
+        let list = [];
+        for (let i = 0; i < ALL_SETTINGS.length; i++) {
+            if (ALL_SETTINGS[i].cat === catId) list.push(ALL_SETTINGS[i]);
+        }
+        while (true) {
+            let items = [];
+            for (let i = 0; i < list.length; i++) items.push(list[i].label());
+            items.push("⬅ Назад в «" + backTitle + "»");
+            let c = dialogs.select(breadcrumb, items);
+            if (c === -1 || c === items.length - 1) break;
+            list[c].action(breadcrumb);
+        }
+    }
+
+    function openSearch() {
+        let q = dialogs.rawInput("⚙ Настройки › 🔍 Поиск", "");
+        if (!q || !q.trim()) return;
+        let query = q.trim().toLowerCase();
+        let found = [];
+        for (let i = 0; i < ALL_SETTINGS.length; i++) {
+            let item = ALL_SETTINGS[i];
+            if (item.label().toLowerCase().indexOf(query) >= 0 || item.kw.indexOf(query) >= 0) {
+                found.push(item);
+            }
+        }
+        if (!found.length) return toast("Ничего не найдено по: " + q);
+        while (true) {
+            let items = [];
+            for (let i = 0; i < found.length; i++) items.push(found[i].label());
+            items.push("⬅ Назад в Настройки");
+            let c = dialogs.select("⚙ Настройки › 🔍 «" + q + "» (" + found.length + ")", items);
+            if (c === -1 || c === items.length - 1) break;
+            found[c].action("⚙ Настройки › 🔍");
+        }
     }
 
     function statsReport() {
@@ -1376,23 +1525,24 @@ const Menus = (function() {
         toast("Профиль: " + prof.name);
     }
 
-    function editProfile(prof) {
+    function editProfile(prof, parentBc) {
+        let bc = parentBc + " › " + prof.name;
         while (true) {
-            let c = dialogs.select("Профиль: " + prof.name, [
-                "▶ Активировать\n   ↳ Загрузит настройки и запустит режим",
-                "🎮 Стартовый режим: " + modeLabel(prof.mode) + "\n   ↳ Режим при выборе этого профиля",
-                "⚙ Настроить параметры\n   ↳ Откроет меню настроек для профиля",
-                "💾 Перезаписать текущими настройками\n   ↳ Сохранит текущие параметры сюда",
-                "🏷 Переименовать\n   ↳ Задать своё название",
-                "📋 Дублировать\n   ↳ Создать копию",
-                "🗑 Удалить\n   ↳ Убрать профиль из списка",
-                "⬅ Назад"
+            let c = dialogs.select(bc, [
+                "▶ Активировать профиль",
+                "🎮 Стартовый режим: " + modeLabel(prof.mode),
+                "⚙ Открыть настройки профиля",
+                "💾 Сохранить текущие настройки сюда",
+                "🏷 Переименовать",
+                "📋 Дублировать",
+                "🗑 Удалить",
+                "⬅ Назад в «Профили»"
             ]);
             if (c === -1 || c === 7) break;
             if (c === 0) { activateProfile(prof); break; }
             else if (c === 1) {
                 let modes = ["FARM", "CHARGE", "AUTO", "EVENT"];
-                let mc = dialogs.select("Стартовый режим", ["💣 Фарм", "⚡ Зарядка", "🔄 Авто-цикл", "🎄 Ивент"]);
+                let mc = dialogs.select(bc + " › Стартовый режим", ["💣 Фарм", "⚡ Зарядка", "🔄 Авто-цикл", "🎄 Ивент"]);
                 if (mc >= 0) {
                     prof.mode = modes[mc];
                     Storage.saveProfiles();
@@ -1402,16 +1552,16 @@ const Menus = (function() {
                 if (prof.id !== Storage.getActiveId()) activateProfile(prof);
                 openRoot();
                 break;
-            } else if (c === 3 && dialogs.confirm("Перезаписать «" + prof.name + "»?")) {
+            } else if (c === 3 && dialogs.confirm(bc, "Перезаписать профиль текущими настройками?")) {
                 prof.settings = Storage.cloneSettings(config);
                 prof.mode = state.currentMode;
                 Storage.saveProfiles();
                 toast("Обновлено");
             } else if (c === 4) {
-                let n = dialogs.rawInput("Новое название:", prof.name);
-                if (n && n.trim()) { prof.name = n.trim(); Storage.saveProfiles(); Hud.updateTelemetry(); }
+                let n = dialogs.rawInput(bc + " › Новое название", prof.name);
+                if (n && n.trim()) { prof.name = n.trim(); Storage.saveProfiles(); Hud.updateTelemetry(); bc = parentBc + " › " + prof.name; }
             } else if (c === 5) {
-                let cn = dialogs.rawInput("Название копии:", prof.name + " (копия)");
+                let cn = dialogs.rawInput(bc + " › Копия", prof.name + " (копия)");
                 if (cn && cn.trim()) {
                     Storage.getProfiles().push({
                         id: "prof_" + Date.now(), name: cn.trim(), mode: prof.mode,
@@ -1422,7 +1572,7 @@ const Menus = (function() {
             } else if (c === 6) {
                 let list = Storage.getProfiles();
                 if (list.length <= 1) toast("Нельзя удалить последний профиль!");
-                else if (dialogs.confirm("Удалить «" + prof.name + "»?")) {
+                else if (dialogs.confirm(bc, "Удалить профиль «" + prof.name + "»?")) {
                     list.splice(list.indexOf(prof), 1);
                     if (prof.id === Storage.getActiveId()) activateProfile(list[0]);
                     else Storage.saveProfiles();
@@ -1432,28 +1582,29 @@ const Menus = (function() {
         }
     }
 
-    function openProfiles() {
+    function openProfiles(fromSettings) {
+        let bc = fromSettings ? "⚙ Настройки › 🎛 Профили" : "🎛 Профили";
         while (true) {
             let list = Storage.getProfiles(), items = [];
             for (let i = 0; i < list.length; i++) {
                 let p = list[i], mark = (p.id === Storage.getActiveId()) ? "✅ " : "▫ ";
-                items.push(mark + p.name + "\n   ↳ " + modeLabel(p.mode) + (p.settings.oledCurtainEnabled ? " | 🌑" : ""));
+                items.push(mark + p.name + " [" + modeLabel(p.mode) + "]");
             }
-            let iCreate = items.length; items.push("➕ Создать профиль\n   ↳ На базе текущих настроек");
-            let iReset  = items.length; items.push("♻ Добавить базовые шаблоны\n   ↳ 🔋, 💎, 🎄, 🌙");
-            items.push("⬅ Назад");
+            let iCreate = items.length; items.push("➕ Создать профиль");
+            let iReset  = items.length; items.push("♻ Добавить базовые шаблоны");
+            items.push(fromSettings ? "⬅ Назад в «Настройки»" : "✅ Закрыть");
 
-            let c = dialogs.select("🎛 Профили", items);
+            let c = dialogs.select(bc, items);
             if (c === -1 || c === items.length - 1) break;
-            if (c < list.length) editProfile(list[c]);
+            if (c < list.length) editProfile(list[c], bc);
             else if (c === iCreate) {
-                let n = dialogs.rawInput("Название профиля:", "⭐ Мой профиль");
+                let n = dialogs.rawInput(bc + " › Новый профиль", "⭐ Мой профиль");
                 if (n && n.trim()) {
                     let np = { id: "prof_" + Date.now(), name: n.trim(), mode: state.currentMode, settings: Storage.cloneSettings(config) };
                     list.push(np);
                     activateProfile(np);
                 }
-            } else if (c === iReset && dialogs.confirm("Добавить стартовые шаблоны?")) {
+            } else if (c === iReset && dialogs.confirm(bc, "Добавить 4 стартовых шаблона?")) {
                 let st = Storage.createStarters();
                 for (let i = 0; i < st.length; i++) { st[i].id = "prof_" + Date.now() + "_" + i; list.push(st[i]); }
                 Storage.saveProfiles();
@@ -1461,176 +1612,69 @@ const Menus = (function() {
         }
     }
 
-    function openRoot() {
+    function openStats() {
+        let bc = "⚙ Настройки › 📊 Статистика и Сброс";
         while (true) {
-            let c = dialogs.select("⚙ Настройки (" + APP_VERSION + ")", [
-                "🎛 Профили (" + Storage.getActiveProfile().name + ")\n   ↳ Выбор и редактирование пресетов",
-                "🎄 Ивент\n   ↳ Руды, снежинки, окно Seasonal и гибрид с бомбами",
-                "💣 Фарм и Зарядка\n   ↳ Добивание киркой, цель Cherry, повторы, задержки",
-                "🔄 Авто-цикл (Фарм ⇄ Зарядка)\n   ↳ Интервал сброса бомб в минутах",
-                "👁 Умные функции (Жуки и Freebies)\n   ↳ Авто-подарки и охота на жуков",
-                "🌑 OLED и Интерфейс\n   ↳ Чёрная шторка, яркость, авто-пилюля",
-                "🛡 Watchdog, Батарея и Сон\n   ↳ Анти-застревание, Battery Guard, таймер сна",
-                "📊 Статистика и Сброс\n   ↳ Сводка за сессию и за всё время",
+            let s = dialogs.select(bc, [
+                "📈 Показать сводку (Сессия + Всего)",
+                "🔄 Сбросить статистику сессии",
+                "🗑 Сбросить общую статистику",
+                "📍 Вернуть верхнюю панель по центру",
+                "♻ Сбросить настройки профиля «" + Storage.getActiveProfile().name + "»",
+                "⬅ Назад в «Настройки»"
+            ]);
+            if (s === -1 || s === 5) break;
+            if (s === 0) dialogs.alert(bc + " › Сводка", statsReport());
+            else if (s === 1) {
+                for (let k in state.stats) state.stats[k] = 0;
+                state.autoFarmElapsedMs = state.eventElapsedMs = state.sleepElapsedMs = 0;
+                Hud.updateTelemetry();
+                toast("Сессия обнулена");
+            } else if (s === 2 && dialogs.confirm(bc, "Очистить общую статистику за всё время?")) {
+                Storage.resetLifetime();
+                toast("Очищено");
+            } else if (s === 3) {
+                let p = Storage.resetHudPos();
+                Hud.setPosition(p.x, p.y);
+                toast("Панель возвращена по центру");
+            } else if (s === 4 && dialogs.confirm(bc, "Сбросить настройки профиля по умолчанию?")) {
+                Storage.resetActiveConfig();
+                Hud.updateCurtainBtn();
+                Hud.updateTelemetry();
+                toast("Сброшено");
+            }
+        }
+    }
+
+    function openRoot() {
+        const rootBc = "⚙ Настройки (" + APP_VERSION + ")";
+        while (true) {
+            let c = dialogs.select(rootBc, [
+                "🔍 Быстрый поиск настройки...",
+                "🎛 Профили (сейчас: " + Storage.getActiveProfile().name + ")",
+                "💣 Фарм (кирка и паузы)",
+                "⚡ Зарядка и Авто-цикл",
+                "🎄 Ивент (руды и снежинки)",
+                "🎁 Freebies и Жуки",
+                "🛡 Экран, OLED и Сон",
+                "📊 Статистика и Сброс",
                 "✅ Закрыть"
             ]);
             if (c === -1 || c === 8) break;
-            if (c === 0) openProfiles();
-            else if (c === 1) {
-                while (true) {
-                    let s = dialogs.select("🎄 Настройки Ивента", [
-                        "⛏ Собирать руды: " + (config.eventCollectOres ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Добыча руд по краям пути",
-                        "👆 Способ добычи: " + (config.eventOreSwipeMode ? "Свайп" : "Умный тап") + "\n   ↳ Умный тап бьёт только занятые слоты",
-                        "❄ Ловить снежинки: " + (config.eventCatchSnowflakes ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Белые, золотые и голубые снежинки",
-                        "📌 Сворачивать Seasonal: " + (config.eventAutoCollapseSeasonal ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Прячет верхний список статистики",
-                        "💣 Гибрид с бомбами: " + (config.eventHybridBombMinutes > 0 ? config.eventHybridBombMinutes + " мин" : "ВЫКЛ") + "\n   ↳ Выходит раз в N мин на Зарядку бомб",
-                        "⏱ Задержка цикла Ивента: " + config.eventLoopDelayMs + " мс\n   ↳ Пауза между проходами поля",
-                        "⬅ Назад"
-                    ]);
-                    if (s === -1 || s === 6) break;
-                    if (s === 0) toggleKey("eventCollectOres");
-                    else if (s === 1) toggleKey("eventOreSwipeMode");
-                    else if (s === 2) toggleKey("eventCatchSnowflakes");
-                    else if (s === 3) toggleKey("eventAutoCollapseSeasonal");
-                    else if (s === 4) { if (promptInt("Гибрид с бомбами в мин (0 = 24/7 Ивент):", "eventHybridBombMinutes", 0)) state.eventElapsedMs = 0; }
-                    else if (s === 5) promptInt("Пауза цикла Ивента (мс, от 100):", "eventLoopDelayMs", 100);
-                }
-            } else if (c === 2) {
-                while (true) {
-                    let fmLabel = (config.farmFinishMode === "FIXED") ? "🔨 Фикс. удары (без CV)" : "🔮 По порталам (CV)";
-                    let s = dialogs.select("💣 Фарм и Зарядка", [
-                        "⛏ Добивать руду киркой: " + (config.farmFinishOresEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Добивает выжившие камни в центре поля",
-                        "⚙ Метод добивания: " + fmLabel + "\n   ↳ По порталам (с Войд-дроном) или фикс. число ударов",
-                        "🔨 Ударов в Фикс-режиме: " + config.farmFinishFixedTaps + " шт.\n   ↳ Сколько раз бить после бомб (если метод «Фикс. удары»)",
-                        "👆 Ударов за серию (CV): " + config.farmFinishBurstTaps + " шт.\n   ↳ Сколько раз бить до перепроверки порталов (1–2 точнее)",
-                        "⏱ Лимит добивания (CV): " + config.farmFinishMaxSec + " сек\n   ↳ Макс. секунд на этаж в режиме «По порталам»",
-                        "⚡ Пауза ударов кирки: " + config.farmFinishTapDelayMs + " мс\n   ↳ Скорость тапов киркой в центр (мин. 30 мс)",
-                        "🍒 Цель Cherry: " + cherryLabel() + "\n   ↳ Какую бомбу усиливать зарядом Cherry",
-                        "🔁 Повторов комбо: " + config.comboRepeats + "\n   ↳ Сколько раз крутить связку за Зарядку",
-                        "🎯 Выстрелов за нажатие: " + config.shotsPerBomb + "\n   ↳ Кликов по Fire на каждую бомбу",
-                        "🧲 Кликов по магниту: " + config.magnetClicks + "\n   ↳ Сколько Charge Magnet нажимать",
-                        "⏱ Пауза этажа (Фарм): " + config.floorRespawnDelay + " мс\n   ↳ Ожидание взрыва и появления этажа",
-                        "⚡ Задержка кликов: " + config.clickDelay + " мс\n   ↳ Пауза между тапами по бомбам (мин. 40 мс)",
-                        "⬅ Назад"
-                    ]);
-                    if (s === -1 || s === 12) break;
-                    if (s === 0) toggleKey("farmFinishOresEnabled");
-                    else if (s === 1) {
-                        config.farmFinishMode = (config.farmFinishMode === "PORTAL") ? "FIXED" : "PORTAL";
-                        Storage.syncActiveConfig();
-                    }
-                    else if (s === 2) promptInt("Сколько ударов киркой делать после бомб (1–30):", "farmFinishFixedTaps", 1, 30);
-                    else if (s === 3) promptInt("Ударов киркой за одну серию в CV-режиме (1–5):", "farmFinishBurstTaps", 1, 5);
-                    else if (s === 4) promptInt("Максимум секунд добивания на этаж:", "farmFinishMaxSec", 1, 30);
-                    else if (s === 5) promptInt("Пауза между ударами кирки (мс):", "farmFinishTapDelayMs", 30, 300);
-                    else if (s === 6) {
-                        let t = ["BATTERY", "GEM", "D20"], tc = dialogs.select("Цель для Cherry", ["🔋 Battery", "💎 Gem", "🎲 D20"]);
-                        if (tc >= 0) { config.cherryTarget = t[tc]; Storage.syncActiveConfig(); }
-                    } else if (s === 7) promptInt("Повторов комбо в Зарядке:", "comboRepeats", 1);
-                    else if (s === 8) promptInt("Выстрелов на одну бомбу:", "shotsPerBomb", 1);
-                    else if (s === 9) promptInt("Кликов по Charge Magnet:", "magnetClicks", 1);
-                    else if (s === 10) promptInt("Пауза этажа в мс:", "floorRespawnDelay", 0);
-                    else if (s === 11) promptInt("Задержка между кликами (мс):", "clickDelay", 40);
-                }
-            } else if (c === 3) {
-                while (true) {
-                    let s = dialogs.select("🔄 Авто-цикл", [
-                        "⏳ Минут Фарма до сброса: " + config.autoFarmMinutes + " мин\n   ↳ Считается только во время работы",
-                        "⚡ Циклов Зарядки за сброс: " + config.autoChargeCycles + "\n   ↳ Сколько раз сбросить бомбы перед возвратом",
-                        "⬅ Назад"
-                    ]);
-                    if (s === -1 || s === 2) break;
-                    if (s === 0) promptInt("Минут Фарма до Зарядки:", "autoFarmMinutes", 1);
-                    else if (s === 1) promptInt("Циклов Зарядки за сброс:", "autoChargeCycles", 1);
-                }
-            } else if (c === 4) {
-                while (true) {
-                    let s = dialogs.select("👁 Умные функции", [
-                        "🎁 Авто-сбор Freebies: " + (config.autoFreebiesEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Следит за полоской магазина и нажимает Claim",
-                        "⏱ Интервал Freebies: " + config.freebieCheckIntervalSec + " сек\n   ↳ Как часто проверять магазин",
-                        "🪲 Охота на жуков: " + (config.autoLootbugEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Проверяет точку спавна Lootbug",
-                        "⏱ Интервал жуков: " + config.lootbugCheckIntervalSec + " сек\n   ↳ Как часто проверять жука",
-                        "💎 Покупать Buy Checked: " + (config.lootbugBuyChecked ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Нажимает Buy Checked перед закрытием жука",
-                        "⬅ Назад"
-                    ]);
-                    if (s === -1 || s === 5) break;
-                    if (s === 0) toggleKey("autoFreebiesEnabled");
-                    else if (s === 1) promptInt("Интервал Freebies (сек):", "freebieCheckIntervalSec", 5);
-                    else if (s === 2) toggleKey("autoLootbugEnabled");
-                    else if (s === 3) promptInt("Интервал жуков (сек):", "lootbugCheckIntervalSec", 5);
-                    else if (s === 4) toggleKey("lootbugBuyChecked");
-                }
-            } else if (c === 5) {
-                while (true) {
-                    let s = dialogs.select("🌑 OLED и Интерфейс", [
-                        "🌑 Чёрная OLED-шторка: " + (config.oledCurtainEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Гасит экран поверх игры во время работы",
-                        "🌗 Плотность шторки: " + config.oledCurtainOpacity + "%\n   ↳ Насколько сильно затемнять экран",
-                        "🔅 Яркость 1/255: " + (config.dimScreenEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Снижает яркость при Старте",
-                        "💊 Авто-пилюля при старте: " + (config.autoCollapseOnStart ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Сворачивает панель при Старте",
-                        "⬅ Назад"
-                    ]);
-                    if (s === -1 || s === 4) break;
-                    if (s === 0) { toggleKey("oledCurtainEnabled"); Hud.updateCurtainBtn(); }
-                    else if (s === 1) {
-                        let ops = [85, 92, 95, 98, 100], oc = dialogs.select("Плотность шторки", ["85%", "92%", "95%", "98%", "100% (чёрный)"]);
-                        if (oc >= 0) { config.oledCurtainOpacity = ops[oc]; Storage.syncActiveConfig(); }
-                    } else if (s === 2) toggleKey("dimScreenEnabled");
-                    else if (s === 3) toggleKey("autoCollapseOnStart");
-                }
-            } else if (c === 6) {
-                while (true) {
-                    let s = dialogs.select("🛡 Watchdog, Батарея и Сон", [
-                        "🛡 Watchdog: " + (config.watchdogEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Закрывает случайные окна с X",
-                        "🔁 Попыток Watchdog: " + config.watchdogMaxRetries + "\n   ↳ Попыток до автопаузы",
-                        "📱 Автопауза вне игры: " + (config.safetyCheckEnabled ? "ВКЛ" : "ВЫКЛ") + "\n   ↳ Стоп при сворачивании игры",
-                        "🔋 Battery Guard: " + (config.batteryGuardEnabled ? "ВКЛ (≤ " + config.batteryMinPercent + "%)" : "ВЫКЛ") + "\n   ↳ Пауза при низком заряде на батарее",
-                        "🌙 Таймер сна: " + (config.sleepTimerMinutes > 0 ? config.sleepTimerMinutes + " мин" : "ВЫКЛ") + "\n   ↳ Автопауза через N мин работы",
-                        "⬅ Назад"
-                    ]);
-                    if (s === -1 || s === 5) break;
-                    if (s === 0) toggleKey("watchdogEnabled");
-                    else if (s === 1) promptInt("Попыток Watchdog до паузы:", "watchdogMaxRetries", 1);
-                    else if (s === 2) toggleKey("safetyCheckEnabled");
-                    else if (s === 3) {
-                        toggleKey("batteryGuardEnabled");
-                        if (config.batteryGuardEnabled) promptInt("Порог заряда батареи (%):", "batteryMinPercent", 5, 95);
-                    } else if (s === 4) {
-                        if (promptInt("Таймер сна в минутах (0 = выкл):", "sleepTimerMinutes", 0)) state.sleepElapsedMs = 0;
-                    }
-                }
-            } else if (c === 7) {
-                while (true) {
-                    let s = dialogs.select("📊 Статистика и Сброс", [
-                        "📈 Сводка (Сессия + За всё время)\n   ↳ Подробный отчёт",
-                        "🔄 Обнулить счётчики сессии\n   ↳ Общая статистика останется",
-                        "🗑 Обнулить общую статистику\n   ↳ Очистить накопленные цифры",
-                        "♻ Сбросить настройки профиля\n   ↳ Вернёт значения по умолчанию",
-                        "⬅ Назад"
-                    ]);
-                    if (s === -1 || s === 4) break;
-                    if (s === 0) dialogs.alert("Сводка статистики", statsReport());
-                    else if (s === 1) {
-                        for (let k in state.stats) state.stats[k] = 0;
-                        state.autoFarmElapsedMs = state.eventElapsedMs = state.sleepElapsedMs = 0;
-                        Hud.updateTelemetry();
-                        toast("Сессия обнулена");
-                    } else if (s === 2 && dialogs.confirm("Очистить общую статистику за всё время?")) {
-                        Storage.resetLifetime();
-                        toast("Очищено");
-                    } else if (s === 3 && dialogs.confirm("Сбросить настройки профиля «" + Storage.getActiveProfile().name + "»?")) {
-                        Storage.resetActiveConfig();
-                        Hud.updateCurtainBtn();
-                        Hud.updateTelemetry();
-                        toast("Сброшено");
-                    }
-                }
-            }
+            if (c === 0) openSearch();
+            else if (c === 1) openProfiles(true);
+            else if (c === 2) openCategory("FARM", "⚙ Настройки › 💣 Фарм", "Настройки");
+            else if (c === 3) openCategory("CHARGE", "⚙ Настройки › ⚡ Зарядка и Авто", "Настройки");
+            else if (c === 4) openCategory("EVENT", "⚙ Настройки › 🎄 Ивент", "Настройки");
+            else if (c === 5) openCategory("SMART", "⚙ Настройки › 🎁 Freebies и Жуки", "Настройки");
+            else if (c === 6) openCategory("SCREEN", "⚙ Настройки › 🛡 Экран, OLED и Сон", "Настройки");
+            else if (c === 7) openStats();
         }
     }
 
     return {
         openRoot: openRoot,
-        openProfiles: openProfiles,
+        openProfiles: () => openProfiles(false),
         statsReport: statsReport
     };
 })();
@@ -1639,10 +1683,8 @@ const Menus = (function() {
 // 8. ПРИВЯЗКА КНОПОК И ЗАПУСК ПОТОКОВ
 // ============================================================================
 
-Hud.win.btnCollapse.click(() => Hud.setCollapsed(true));
-Hud.win.btnExpand.click(() => Hud.setCollapsed(false));
 Hud.win.btnToggle.click(() => Engine.toggleRun());
-Hud.win.btnPillToggle.click(() => Engine.toggleRun());
+Hud.win.btnDrawer.click(() => Hud.setDrawerOpen(!state.isDrawerOpen));
 
 function quickCurtainToggle() {
     config.oledCurtainEnabled = !config.oledCurtainEnabled;
@@ -1652,7 +1694,6 @@ function quickCurtainToggle() {
     toast(config.oledCurtainEnabled ? "OLED-шторка ВКЛ" : "OLED-шторка ВЫКЛ");
 }
 Hud.win.btnCurtain.click(quickCurtainToggle);
-Hud.win.btnPillCurtain.click(quickCurtainToggle);
 
 Hud.win.btnMode.click(() => {
     const order = ["FARM", "CHARGE", "AUTO", "EVENT"];
@@ -1723,7 +1764,7 @@ threads.start(function() {
     }
 });
 
-// Главный рабочий поток (под защитой try/catch от зависаний)
+// Главный рабочий поток
 threads.start(function() {
     while (true) {
         try {
