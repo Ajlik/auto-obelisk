@@ -289,7 +289,7 @@ threads.start(function() {
                         state.autoFarmElapsedMs = 0;
                         state.autoChargeDone = 0;
                         state.lastFireSyncCheck = 0;
-                        Runners.ensureFireMode("SLOW", false);
+                        Runners.ensureFireMode(config.farmFireMode || "SLOW", false);
                         toast("💣 Возврат к Фарму");
                     }
                     Hud.updateTelemetry();

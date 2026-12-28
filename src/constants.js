@@ -1,6 +1,6 @@
 // Константы, эталонные координаты (Pixel 7 Pro 1440x3120) с якорями и настройки
 
-const APP_VERSION = "v 3.0.1";
+const APP_VERSION = "v 3.1.1";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DEVICE_CAL_STORAGE = "iom_device_cal_v30";
@@ -21,6 +21,11 @@ const BASE_COORDS = {
     mineCenter:          { x: 720,  y: 1280, anchor: "CENTER" },
     bombOfPlenty:        { x: 497,  y: 2502, anchor: "BOTTOM" },
     transmuterBomb:      { x: 1106, y: 2514, anchor: "BOTTOM" },
+    veinmorpherBomb:     { x: 801,  y: 2333, anchor: "BOTTOM" },
+    normalBomb:          { x: 193,  y: 2505, anchor: "BOTTOM" },
+    chainBomb:           { x: 345,  y: 2505, anchor: "BOTTOM" },
+    expBomb:             { x: 649,  y: 2505, anchor: "BOTTOM" },
+    megaBomb:            { x: 801,  y: 2505, anchor: "BOTTOM" },
     gemBomb:             { x: 193,  y: 2333, anchor: "BOTTOM" },
     cherryBomb:          { x: 345,  y: 2333, anchor: "BOTTOM" },
     batteryBomb:         { x: 497,  y: 2333, anchor: "BOTTOM" },

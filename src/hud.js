@@ -398,7 +398,14 @@ const Hud = (function() {
             let tName = (config.holdTarget === "FIRE") ? "Огонь" : (config.holdTarget === "CUSTOM" ? "Точка" : "Кирка");
             infoText = "✋ " + tName + (config.holdMethod === "HOLD" ? " (заж.)" : " (клики)");
         } else {
-            infoText = (state.currentMode === "FARM") ? "💣 Фарм (Slow)" : "⚡ Зарядка (All)";
+            if (state.currentMode === "FARM") {
+    let fm = config.farmFireMode || "SLOW";
+    infoText = (config.farmBombMode === "CUSTOM")
+        ? ("💣 Свои ×" + ((config.farmCustomBombs && config.farmCustomBombs.length) || 1) + " (" + fm + ")")
+        : ("💣 T+P (" + fm + ")");
+} else {
+    infoText = "⚡ Зарядка (All)";
+}
         }
 
         if (state.debugDryRun) infoText = "ТЕСТ · " + infoText;

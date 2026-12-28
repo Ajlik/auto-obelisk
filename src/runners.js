@@ -393,33 +393,65 @@ const Runners = (function() {
         if (!Engine.isGameForeground(true, true)) return;
 
         let now = Date.now();
+     let fireMode = config.farmFireMode || "SLOW";
         let needSync = (now - state.lastFireSyncCheck >= 8000);
         let needLootbug = config.autoLootbugEnabled && (now - state.lastLootbugCheck >= config.lootbugCheckIntervalSec * 1000);
         let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= getFreebieWaitMs());
 
         if (needSync || needLootbug || needFreebie) {
-            if (!runUnifiedCheck("SLOW", needLootbug, needFreebie, false, true)) return;
+            if (!runUnifiedCheck(fireMode, needLootbug, needFreebie, false, true)) return;
         }
         if (state.isPaused || state.isCalibrating) return;
         let cd = coords();
 
-        if (state.debugDryRun) {
-            tapPoint(cd.transmuterBomb.x, cd.transmuterBomb.y, config.farmTapHoldMs, "Transmuter");
-            sleep(140);
-            tapPoint(cd.bombOfPlenty.x, cd.bombOfPlenty.y, config.farmTapHoldMs, "Plenty");
-            sleep(400);
-            return;
-        }
-
         let d = Math.max(0, config.farmSwitchDelayMs);
         let fastHold = config.farmTapHoldMs;
-        if (!safeClick(cd.transmuterBomb, false, "Transmuter", fastHold)) return;
-        if (d > 0) sleep(h.ms(d, 0));
-        if (state.isPaused || !safeClick(cd.actionButton, false, "FIRE", fastHold)) return;
-        if (d > 0) sleep(h.ms(d, 0));
-        if (state.isPaused || !safeClick(cd.bombOfPlenty, false, "Plenty", fastHold)) return;
-        if (d > 0) sleep(h.ms(d, 0));
-        if (state.isPaused || !safeClick(cd.actionButton, false, "FIRE", fastHold)) return;
+
+        if (config.farmBombMode === "CUSTOM") {
+            let list = (Array.isArray(config.farmCustomBombs) && config.farmCustomBombs.length > 0)
+                ? config.farmCustomBombs
+                : ["bombOfPlenty"];
+            let shots = Math.max(1, config.farmShotsPerBomb || 1);
+
+            if (state.debugDryRun) {
+                for (let bi = 0; bi < list.length && !state.isPaused; bi++) {
+                    let pt = cd[list[bi]];
+                    if (!pt) continue;
+                    tapPoint(pt.x, pt.y, fastHold, list[bi]);
+                    sleep(140);
+                }
+                sleep(300);
+                return;
+            }
+
+            for (let bi = 0; bi < list.length && !state.isPaused; bi++) {
+                let key = list[bi];
+                let pt = cd[key];
+                if (!pt) continue;
+                if (!safeClick(pt, false, key, fastHold)) return;
+                if (d > 0) sleep(h.ms(d, 0));
+                for (let sh = 0; sh < shots && !state.isPaused; sh++) {
+                    if (!safeClick(cd.actionButton, false, "FIRE", fastHold)) return;
+                    if (d > 0 && (sh < shots - 1 || bi < list.length - 1)) sleep(h.ms(d, 0));
+                }
+            }
+        } else {
+            if (state.debugDryRun) {
+                tapPoint(cd.transmuterBomb.x, cd.transmuterBomb.y, fastHold, "Transmuter");
+                sleep(140);
+                tapPoint(cd.bombOfPlenty.x, cd.bombOfPlenty.y, fastHold, "Plenty");
+                sleep(400);
+                return;
+            }
+
+            if (!safeClick(cd.transmuterBomb, false, "Transmuter", fastHold)) return;
+            if (d > 0) sleep(h.ms(d, 0));
+            if (state.isPaused || !safeClick(cd.actionButton, false, "FIRE", fastHold)) return;
+            if (d > 0) sleep(h.ms(d, 0));
+            if (state.isPaused || !safeClick(cd.bombOfPlenty, false, "Plenty", fastHold)) return;
+            if (d > 0) sleep(h.ms(d, 0));
+            if (state.isPaused || !safeClick(cd.actionButton, false, "FIRE", fastHold)) return;
+        }
 
         bumpStat("farmThrows", 1);
 

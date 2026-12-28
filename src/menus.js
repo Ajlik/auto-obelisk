@@ -1,4 +1,4 @@
-// Тёмное карточное меню v3.1.0 (финал: компактная высота + бэкап + Notices + Wiggle + Menus.ui)
+// Тёмное карточное меню v3.1.1 (выбор бомб для Фарма + компактная высота + бэкап + Notices + Wiggle + Menus.ui)
 
 const C = require("./constants.js");
 const state = require("./state.js");
@@ -40,6 +40,21 @@ const Menus = (function() {
         EVENT:  { label: "🎄 Ивент",     color: "#F9A8D4", bg: "#500724", stroke: "#BE185D" },
         HOLD:   { label: "✋ Удержание", color: "#FDBA74", bg: "#431407", stroke: "#EA580C" }
     };
+
+    const ALL_BOMBS_LIST = [
+        { row: 1, key: "gemBomb",         label: "💎 Gem Bomb",         sub: "1-й ряд · 1-я" },
+        { row: 1, key: "cherryBomb",      label: "🍒 Cherry Bomb",      sub: "1-й ряд · 2-я" },
+        { row: 1, key: "batteryBomb",     label: "🔋 Battery Bomb",     sub: "1-й ряд · 3-я" },
+        { row: 1, key: "d20Bomb",         label: "🎲 D20 Bomb",         sub: "1-й ряд · 4-я" },
+        { row: 1, key: "veinmorpherBomb", label: "⛏ Veinmorpher Bomb", sub: "1-й ряд · 5-я" },
+        { row: 2, key: "normalBomb",      label: "💣 Обычная бомба",    sub: "2-й ряд · 1-я" },
+        { row: 2, key: "chainBomb",       label: "⛓ Chain Bomb",       sub: "2-й ряд · 2-я" },
+        { row: 2, key: "bombOfPlenty",    label: "🎆 Bomb of Plenty",   sub: "2-й ряд · 3-я" },
+        { row: 2, key: "expBomb",         label: "⭐ EXP Bomb",         sub: "2-й ряд · 4-я" },
+        { row: 2, key: "megaBomb",        label: "💥 Mega Bomb",        sub: "2-й ряд · 5-я" },
+        { row: 2, key: "infinityBomb",    label: "♾ Infinity Bomb",    sub: "2-й ряд · 6-я" },
+        { row: 2, key: "transmuterBomb",  label: "🔮 Transmuter Bomb",  sub: "2-й ряд · 7-я" }
+    ];
 
     const cherryLabel = (t) => ({ GEM: "Gem", D20: "D20", BATTERY: "Battery" }[t || config.cherryTarget] || "Battery");
     const holdTargetLabel = () => ({ MINE: "Центр шахты", FIRE: "Кнопка огня", CUSTOM: config.holdCustomX + ", " + config.holdCustomY }[config.holdTarget] || "Центр шахты");
@@ -446,9 +461,35 @@ const Menus = (function() {
         return idx >= 0 ? options[idx].value : null;
     }
 
+    function toggleFarmBombKey(key) {
+        if (!Array.isArray(config.farmCustomBombs)) config.farmCustomBombs = ["bombOfPlenty"];
+        let idx = config.farmCustomBombs.indexOf(key);
+        if (idx >= 0) {
+            if (config.farmCustomBombs.length <= 1) {
+                toast("Должна быть выбрана хотя бы 1 бомба!");
+                return;
+            }
+            config.farmCustomBombs.splice(idx, 1);
+        } else {
+            config.farmCustomBombs.push(key);
+        }
+        config.farmBombMode = "CUSTOM";
+        Storage.syncActiveConfig();
+        Hud.updateTelemetry();
+    }
+
     const ALL_SETTINGS = [
+        { cat: "FARM", kw: "бомба выбор конкретная набор custom режим огня выстрелы", render: (p) => addCardRow(p, {
+            icon: "🎯", title: "Бомбы для Фарма",
+            subtitle: config.farmBombMode === "CUSTOM"
+                ? ("Выбрано: " + (config.farmCustomBombs || []).length + " шт. · Fire " + (config.farmFireMode || "SLOW"))
+                : "Классика: Transmuter + Plenty",
+            badgeText: config.farmBombMode === "CUSTOM" ? "СВОИ" : "T+P",
+            badgeFg: "#93C5FD", badgeStroke: "#2563EB",
+            onClick: () => pushScreen(screenFarmBombs())
+        }) },
         { cat: "FARM", kw: "нажатие тап press скорость фарм ускорить", render: (p) => addValueRow(p, "⚡", "Нажатие в Фарме", "0 = обычный click()", config.farmTapHoldMs > 0 ? (config.farmTapHoldMs + " мс") : "click", "#60A5FA", () => promptInt("Длительность нажатия в Фарме (0–150 мс)", "farmTapHoldMs", 0, 150)) },
-        { cat: "FARM", kw: "задержка переключение трансмут изобилие бомб", render: (p) => addValueRow(p, "⏱", "Пауза между бомбами", "Transmuter → Plenty", config.farmSwitchDelayMs + " мс", "#60A5FA", () => promptInt("Пауза между бомбами (0–200 мс)", "farmSwitchDelayMs", 0, 200)) },
+        { cat: "FARM", kw: "задержка переключение трансмут изобилие бомб", render: (p) => addValueRow(p, "⏱", "Пауза между бомбами", "Transmuter → Plenty / список", config.farmSwitchDelayMs + " мс", "#60A5FA", () => promptInt("Пауза между бомбами (0–200 мс)", "farmSwitchDelayMs", 0, 200)) },
         { cat: "FARM", kw: "пауза этажа возрождение", render: (p) => addValueRow(p, "⏳", "Пауза этажа", "Ожидание после броска", config.floorRespawnDelay + " мс", "#60A5FA", () => promptInt("Пауза этажа (мс, от 0)", "floorRespawnDelay", 0)) },
         { cat: "FARM", kw: "кирка добивать руду", render: (p) => addToggleRow(p, "⛏", "Добивать руду киркой", "В центр шахты после бомб", config.farmFinishOresEnabled, () => toggleKey("farmFinishOresEnabled")) },
         { cat: "FARM", kw: "способ добивания удержание удары кирка", render: (p) => addCardRow(p, {
@@ -576,6 +617,61 @@ const Menus = (function() {
         { cat: "SCREEN", kw: "уведомления notices скриншот inbox", render: (p) => addToggleRow(p, "📨", "Notices Inbox", "Скринить неизвестные окна (до 20)", config.noticesInboxEnabled, () => toggleKey("noticesInboxEnabled")) }
     ];
 
+    function screenFarmBombs() {
+        return {
+            title: "Бомбы для Фарма",
+            crumb: "Настройки › Фарм › Выбор бомб",
+            render: (list) => {
+                let isCustom = (config.farmBombMode === "CUSTOM");
+                addValueRow(list, "🧩", "Режим выбора", "Нажми, чтобы переключить", isCustom ? "Свои бомбы" : "T + P", "#60A5FA", () => {
+                    config.farmBombMode = isCustom ? "COMBO_TP" : "CUSTOM";
+                    if (config.farmBombMode === "CUSTOM" && (!Array.isArray(config.farmCustomBombs) || !config.farmCustomBombs.length)) {
+                        config.farmCustomBombs = ["bombOfPlenty"];
+                    }
+                    Storage.syncActiveConfig();
+                    Hud.updateTelemetry();
+                });
+                addValueRow(list, "🔥", "Режим огня в Фарме", "Автосинхронизация кнопки огня", config.farmFireMode || "SLOW", "#FBBF24", () => {
+                    let v = pickOption("Режим огня для Фарма", [
+                        { value: "SLOW", label: "🐢 Slow" },
+                        { value: "ALL", label: "🍄 All" },
+                        { value: "NORMAL", label: "🐇 Normal" }
+                    ], config.farmFireMode || "SLOW");
+                    if (v) {
+                        config.farmFireMode = v;
+                        state.lastFireSyncCheck = 0;
+                        Storage.syncActiveConfig();
+                        Hud.updateTelemetry();
+                    }
+                });
+                if (isCustom) {
+                    addValueRow(list, "🎯", "Выстрелов на каждую бомбу", "Сколько раз жать FIRE", (config.farmShotsPerBomb || 1) + " шт.", "#93C5FD", () => promptInt("Выстрелов на бомбу (1–20)", "farmShotsPerBomb", 1, 20));
+                    addSection(list, "1-й ряд бомб");
+                    for (let i = 0; i < ALL_BOMBS_LIST.length; i++) {
+                        let b = ALL_BOMBS_LIST[i];
+                        if (b.row === 1) {
+                            let on = Array.isArray(config.farmCustomBombs) && config.farmCustomBombs.indexOf(b.key) >= 0;
+                            addToggleRow(list, "", b.label, b.sub, on, () => toggleFarmBombKey(b.key));
+                        }
+                    }
+                    addSection(list, "2-й ряд бомб");
+                    for (let i = 0; i < ALL_BOMBS_LIST.length; i++) {
+                        let b = ALL_BOMBS_LIST[i];
+                        if (b.row === 2) {
+                            let on = Array.isArray(config.farmCustomBombs) && config.farmCustomBombs.indexOf(b.key) >= 0;
+                            addToggleRow(list, "", b.label, b.sub, on, () => toggleFarmBombKey(b.key));
+                        }
+                    }
+                } else {
+                    addInfoBox(list, [
+                        { text: "Сейчас работает классическая быстрая связка: Transmuter → Bomb of Plenty → добивание киркой (если включено).", color: "#94A3B8", size: 9.5 },
+                        { text: "Переключи «Режим выбора» выше на «Свои бомбы», чтобы выбрать 1 конкретную бомбу или свой набор.", color: "#93C5FD", size: 9.5 }
+                    ]);
+                }
+            }
+        };
+    }
+
     function screenFarmFinish() {
         return {
             title: "Добивание киркой",
@@ -697,7 +793,7 @@ const Menus = (function() {
             crumb: "Найдено пунктов: " + found.length,
             render: (list) => {
                 if (!found.length) {
-                    addInfoBox(list, [{ text: "Ничего не найдено. Попробуй: кирка, олед, магнит, жуки, сон, удержание, разброс, wiggle, notices.", color: "#94A3B8" }]);
+                    addInfoBox(list, [{ text: "Ничего не найдено. Попробуй: бомба, кирка, олед, магнит, жуки, сон, удержание, разброс, wiggle, notices.", color: "#94A3B8" }]);
                     return;
                 }
                 for (let i = 0; i < found.length; i++) found[i].render(list);
@@ -1202,7 +1298,7 @@ const Menus = (function() {
 
                 addCardRow(list, {
                     icon: "🔍", title: "Быстрый поиск настройки",
-                    subtitle: "Например: кирка, олед, жуки, сон, wiggle...",
+                    subtitle: "Например: бомба, кирка, олед, жуки, сон, wiggle...",
                     bg: "#0F1B2D", stroke: "#334155",
                     onClick: () => runAction(() => {
                         let q = promptText("Поиск по настройкам", "");
@@ -1214,7 +1310,7 @@ const Menus = (function() {
 
                 addSection(list, "Режимы работы");
                 addTileGrid(list, [
-                    { icon: "💣", title: "Фарм", sub: "Скорость и кирка", badge: config.farmFinishMode, bg: "#0D1A33", stroke: "#1D4ED8", badgeFg: "#93C5FD", onClick: () => pushScreen(screenCategory("FARM", "Фарм")) },
+                    { icon: "💣", title: "Фарм", sub: "Бомбы и кирка", badge: config.farmBombMode === "CUSTOM" ? "СВОИ" : "T+P", bg: "#0D1A33", stroke: "#1D4ED8", badgeFg: "#93C5FD", onClick: () => pushScreen(screenCategory("FARM", "Фарм")) },
                     { icon: "⚡", title: "Зарядка и Авто", sub: "Комбо и магниты", badge: config.autoFarmMinutes + "м", bg: "#1B1233", stroke: "#6D28D9", badgeFg: "#C4B5FD", onClick: () => pushScreen(screenCategory("CHARGE", "Зарядка и Авто")) },
                     { icon: "✋", title: "Удержание", sub: holdTargetLabel(), badge: config.holdWiggleEnabled ? "WIGGLE" : config.holdMethod, bg: "#271409", stroke: "#C2410C", badgeFg: "#FDBA74", onClick: () => pushScreen(screenCategory("HOLD", "Удержание")) },
                     { icon: "🎄", title: "Ивент", sub: "Руды и гибрид", badge: config.eventHybridBombMinutes > 0 ? (config.eventHybridBombMinutes + "м") : "24/7", bg: "#2B0C1B", stroke: "#9D174D", badgeFg: "#F9A8D4", onClick: () => pushScreen(screenCategory("EVENT", "Ивент")) }

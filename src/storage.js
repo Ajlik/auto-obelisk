@@ -1,21 +1,25 @@
-// Хранилище, профили и накопительная статистика (Storage)
+// Хранилище, профили и накопительная статистика v3.1.1 (Storage)
 
 const C = require("./constants.js");
 
 const Storage = (function() {
     const db = storages.create(C.STORAGE_NAME);
 
+    function cloneVal(v) {
+        return Array.isArray(v) ? v.slice() : v;
+    }
+
     function cloneSettings(src) {
         let out = {};
         for (let k in C.DEFAULT_SETTINGS) {
-            out[k] = (src && src[k] !== undefined) ? src[k] : C.DEFAULT_SETTINGS[k];
+            out[k] = (src && src[k] !== undefined) ? cloneVal(src[k]) : cloneVal(C.DEFAULT_SETTINGS[k]);
         }
         return out;
     }
 
     function applyInPlace(target, src) {
         for (let k in C.DEFAULT_SETTINGS) {
-            target[k] = (src && src[k] !== undefined) ? src[k] : C.DEFAULT_SETTINGS[k];
+            target[k] = (src && src[k] !== undefined) ? cloneVal(src[k]) : cloneVal(C.DEFAULT_SETTINGS[k]);
         }
     }
 

@@ -133,7 +133,7 @@ const Engine = (function() {
                         if (gen !== state.fireSyncGeneration || !Engine.isGameForeground(false, true)) return;
                         if (newMode === "EVENT") return toast("Режим: 🎄 Ивент");
                         if (newMode === "HOLD") return toast("Режим: ✋ Удержание");
-                        let wanted = (newMode === "CHARGE") ? "ALL" : "SLOW";
+                        let wanted = (newMode === "CHARGE") ? "ALL" : (config.farmFireMode || "SLOW");
                         if (fireModeHandler && fireModeHandler(wanted, true)) {
                             toast("Режим: " + newMode + " (Fire " + wanted + ")");
                         }
