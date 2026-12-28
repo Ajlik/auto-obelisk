@@ -1,4 +1,4 @@
-// авто бомбы v 2.6.1 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.6.2 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -10,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.6.1";
+const APP_VERSION = "v 2.6.2";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -94,6 +94,7 @@ const state = {
     eventHybridPhase: "EVENT",
     eventElapsedMs: 0,
     eventChargeDone: 0,
+    lastEventVerifiedMs: 0,
     sleepElapsedMs: 0,
     watchdogMissCount: 0,
     lastFreebieCheck: 0,
@@ -367,7 +368,6 @@ const Hud = (function() {
 
     const hudWidthPx = Math.round(365 * DENSITY);
 
-    // Используем rawWindow + setSize(hudWidthPx, -2), чтобы панель НИКОГДА не обрезалась по ширине
     let win = floaty.rawWindow(
         <vertical id="rootBox" w="365dp">
             <horizontal id="topBar" w="365dp" gravity="center_vertical">
@@ -377,7 +377,6 @@ const Hud = (function() {
                     <button id="btnMode" text="💣 Фарм" textSize="9sp" textColor="#FFFFFF" gravity="center" layout_weight="1" h="22dp" padding="0dp"/>
                 </horizontal>
 
-                <!-- Прозрачный вырез ровно под фронтальную камеру -->
                 <view id="camGap" w="64dp" h="28dp"/>
 
                 <horizontal id="rightWing" w="149dp" h="28dp" padding="3dp" gravity="center_vertical">
@@ -650,14 +649,23 @@ const Vision = (function() {
         return false;
     }
 
+    // v 2.6.2: надёжное распознавание экрана Ивента (без хрупких 1px точек)
     function isEventOpen(img) {
         if (!img) return false;
-        let infoC = images.pixel(img, 1355, 368);
-        return isWhite(images.pixel(img, COORDS.eventCloseX.x, COORDS.eventCloseX.y)) &&
-               isRed(images.pixel(img, 845, COORDS.eventCloseX.y)) &&
-               isRed(images.pixel(img, 720, 2770)) &&
-               isWhite(images.pixel(img, 1008, 2770)) &&
-               colors.green(infoC) > 130 && colors.red(infoC) < 40;
+        if (!isWhite(images.pixel(img, COORDS.eventCloseX.x, COORDS.eventCloseX.y)) ||
+            !isRed(images.pixel(img, 845, COORDS.eventCloseX.y))) {
+            return false;
+        }
+        // Красная иконка Training (20x20 красный круг)
+        if (!isRed(images.pixel(img, 720, 2770))) return false;
+
+        // 5 тёмных плашек подписей вкладок Ивента на y=2830 (в Магазине их не бывает)
+        const tabLabelXs = [80, 368, 656, 944, 1232];
+        let darkTabs = 0;
+        for (let i = 0; i < tabLabelXs.length; i++) {
+            if (isDark(images.pixel(img, tabLabelXs[i], 2830))) darkTabs++;
+        }
+        return darkTabs >= 4;
     }
 
     function isEventFightOpen(img) {
@@ -684,6 +692,8 @@ const Vision = (function() {
 
     function isShopOpen(img) {
         if (!img || isEventOpen(img)) return false;
+        // В Магазине есть нижний X (892, 2964), но нет красной иконки Training (720, 2770)
+        if (isRed(images.pixel(img, 720, 2770))) return false;
         return isWhite(images.pixel(img, COORDS.shopCloseX.x, COORDS.shopCloseX.y)) &&
                isRed(images.pixel(img, 845, COORDS.shopCloseX.y));
     }
@@ -1134,17 +1144,22 @@ const Runners = (function() {
 
         if (!Vision.isEventOpen(img)) {
             if (Vision.isLootbugOpen(img)) handleLootbugPopup(img);
-            else if (Vision.isShopOpen(img)) { safeClick(COORDS.shopCloseX); sleep(420); }
+            else if (Vision.isShopOpen(img)) { safeClick(COORDS.shopCloseX); sleep(450); }
 
             img = Screen.captureClean();
             if (!Vision.isEventOpen(img)) {
                 if (!safeClick(COORDS.eventButton)) return false;
-                sleep(650);
+                sleep(900);
                 img = Screen.captureClean();
+                if (!Vision.isEventOpen(img)) {
+                    sleep(400);
+                    img = Screen.captureClean();
+                }
             }
         }
 
         if (!Vision.isEventOpen(img)) {
+            state.lastEventVerifiedMs = 0;
             if (config.watchdogEnabled && ++state.watchdogMissCount >= config.watchdogMaxRetries) {
                 Engine.setPaused(true);
                 try { device.vibrate(350); } catch (e) {}
@@ -1156,14 +1171,19 @@ const Runners = (function() {
         state.watchdogMissCount = 0;
         if (!Vision.isEventFightOpen(img)) {
             safeClick(COORDS.eventTabFight);
-            sleep(400);
+            sleep(450);
         }
+        state.lastEventVerifiedMs = Date.now();
         return true;
     }
 
     function runEventStep() {
+        // Если включена шторка и режим свайпа — сначала гарантируем вход в Ивент (раз в 15с)
         if (config.oledCurtainEnabled && config.eventOreSwipeMode && config.eventCollectOres) {
-            if (!Engine.isGameForeground(true)) return;
+            if (Date.now() - state.lastEventVerifiedMs > 15000) {
+                if (!ensureInsideEvent()) return;
+            }
+            if (state.isPaused || !Engine.isGameForeground(true)) return;
             swipe(360, 850, 360, 2255, 500);
             sleep(60);
             if (!state.isPaused && Engine.isGameForeground(true)) {
@@ -1171,6 +1191,7 @@ const Runners = (function() {
             }
             state.stats.eventOres += 2;
             lifetimeStats.eventOres += 2;
+            Hud.updateTelemetry();
             sleep(config.eventLoopDelayMs);
             return;
         }
@@ -1242,6 +1263,7 @@ const Runners = (function() {
         runChargeCycle: runChargeCycle,
         runEventStep: runEventStep,
         exitEvent: function() {
+            state.lastEventVerifiedMs = 0;
             if (Vision.isEventOpen(Screen.captureClean())) {
                 safeClick(COORDS.eventCloseX);
                 sleep(500);
@@ -1282,6 +1304,7 @@ const Engine = {
             Screen.restore();
         } else {
             state.justResumedAt = Date.now();
+            state.lastEventVerifiedMs = 0;
             Screen.dim();
         }
         Hud.setPausedUI(paused);
@@ -1309,6 +1332,7 @@ const Engine = {
         state.eventHybridPhase = "EVENT";
         state.eventElapsedMs = 0;
         state.eventChargeDone = 0;
+        state.lastEventVerifiedMs = 0;
         state.watchdogMissCount = 0;
         state.lastFireSyncCheck = 0;
         Hud.updateModeBtn();
