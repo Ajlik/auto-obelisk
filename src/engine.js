@@ -1,0 +1,125 @@
+// Движок состояния: пауза, кэш активного окна, батарея, переключение режимов (Engine)
+
+const C = require("./constants.js");
+const state = require("./state.js");
+const StorageMod = require("./storage.js");
+const Storage = StorageMod.Storage;
+const config = StorageMod.config;
+const Screen = require("./screen.js");
+const Hud = require("./hud.js");
+
+const Engine = (function() {
+    let lastFgPkg = "";
+    let lastFgCheckAt = 0;
+    let fireModeHandler = null;
+
+    return {
+        setFireModeHandler: function(fn) {
+            fireModeHandler = fn;
+        },
+        resetFgCache: function() {
+            lastFgCheckAt = 0;
+            lastFgPkg = "";
+        },
+        isGameForeground: function(autoPause, forceFresh) {
+            if (!config.safetyCheckEnabled) return true;
+            let now = Date.now();
+            if (!forceFresh && (now - lastFgCheckAt < 450) && lastFgPkg === C.GAME_PACKAGE) {
+                return true;
+            }
+            let pkg = currentPackage();
+            lastFgCheckAt = now;
+            lastFgPkg = pkg;
+            if (pkg === C.GAME_PACKAGE) return true;
+            if (pkg === context.getPackageName()) {
+                sleep(250);
+                pkg = currentPackage();
+                lastFgCheckAt = Date.now();
+                lastFgPkg = pkg;
+                if (pkg === C.GAME_PACKAGE) return true;
+            }
+            if (autoPause && !state.isPaused) {
+                Engine.setPaused(true);
+                toast("Игра не активна — автопауза");
+            }
+            return false;
+        },
+        isBatteryLow: function() {
+            if (!config.batteryGuardEnabled) return false;
+            try {
+                return !device.isCharging() && device.getBattery() > 0 && device.getBattery() <= config.batteryMinPercent;
+            } catch (e) { return false; }
+        },
+        setPaused: function(paused) {
+            state.isPaused = paused;
+            if (paused) {
+                Storage.saveLifetime();
+                Screen.restore();
+                Hud.wake();
+            } else {
+                Engine.resetFgCache();
+                state.justResumedAt = Date.now();
+                state.lastEventVerifiedMs = 0;
+                state.hudBrightUntilMs = Date.now() + 2500;
+                Screen.dim();
+            }
+            Hud.setPausedUI(paused);
+            if (config.autoCollapseOnStart) Hud.setDrawerOpen(paused);
+            Hud.syncDim();
+            Hud.updateTelemetry();
+        },
+        toggleRun: function() {
+            Hud.wake();
+            if (state.isPaused) {
+                if (!Engine.isGameForeground(false, true)) return toast("Откройте Idle Obelisk Miner!");
+                if (Engine.isBatteryLow()) return toast("🔋 Заряд ≤ " + config.batteryMinPercent + "%! Подключите зарядку.");
+                state.lastFireSyncCheck = 0;
+                state.watchdogMissCount = 0;
+                Engine.setPaused(false);
+                toast(state.debugDryRun ? "Запуск (ТЕСТ БЕЗ КЛИКОВ)" : "Запуск");
+            } else {
+                Engine.setPaused(true);
+                toast("Пауза");
+            }
+        },
+        switchMode: function(newMode, syncFire) {
+            Hud.wake();
+            state.currentMode = newMode;
+            state.autoPhase = "FARM";
+            state.autoFarmElapsedMs = 0;
+            state.autoChargeDone = 0;
+            state.eventHybridPhase = "EVENT";
+            state.eventElapsedMs = 0;
+            state.eventChargeDone = 0;
+            state.lastEventVerifiedMs = 0;
+            state.watchdogMissCount = 0;
+            state.lastFireSyncCheck = 0;
+            Hud.updateModeBtn();
+
+            if (syncFire && !state.debugDryRun) {
+                let gen = ++state.fireSyncGeneration;
+                threads.start(function() {
+                    try {
+                        if (gen !== state.fireSyncGeneration || !Engine.isGameForeground(false, true)) return;
+                        if (newMode === "EVENT") return toast("Режим: 🎄 Ивент");
+                        if (newMode === "HOLD") return toast("Режим: ✋ Удержание");
+                        let wanted = (newMode === "CHARGE") ? "ALL" : "SLOW";
+                        if (fireModeHandler && fireModeHandler(wanted, true)) {
+                            toast("Режим: " + newMode + " (Fire " + wanted + ")");
+                        }
+                    } catch (e) {
+                        console.error(e);
+                    }
+                });
+            }
+        },
+        exitApp: function() {
+            Storage.saveLifetime();
+            Screen.close();
+            Hud.close();
+            exit();
+        }
+    };
+})();
+
+module.exports = Engine;

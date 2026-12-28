@@ -1,0 +1,28 @@
+{
+  "assets": [],
+  "build": {
+    "build_id": "290",
+    "build_number": 290,
+    "build_time": 1766284800000,
+    "release": false
+  },
+  "encryptLevel": 0,
+  "useFeatures": [],
+  "icon": "",
+  "launchConfig": {
+    "displaySplash": false,
+    "hideLogs": false,
+    "splashText": "",
+    "stableMode": false
+  },
+  "main": "main.js",
+  "name": "auto_bombs",
+  "optimization": {
+    "removeOpenCv": false,
+    "unusedResources": false
+  },
+  "packageName": "com.autobombs.iom",
+  "scripts": {},
+  "versionCode": 290,
+  "versionName": "2.9.0"
+}
