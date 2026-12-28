@@ -1,6 +1,4 @@
-
-
-// авто бомбы v 2.7 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
+// авто бомбы v 2.8 (Idle Obelisk Miner — Google Pixel 7 Pro 1440x3120)
 auto.waitFor();
 
 if (!requestScreenCapture(false)) {
@@ -12,7 +10,7 @@ if (!requestScreenCapture(false)) {
 // 1. КОНСТАНТЫ, КООРДИНАТЫ И СОСТОЯНИЕ
 // ============================================================================
 
-const APP_VERSION = "v 2.7";
+const APP_VERSION = "v 2.8";
 const GAME_PACKAGE = "com.checkbox.minershminer";
 const STORAGE_NAME = "iom_autoclicker_profiles_v21";
 const DENSITY = context.getResources().getDisplayMetrics().density;
@@ -46,21 +44,32 @@ const COORDS = {
 };
 
 const DEFAULT_SETTINGS = {
-    cherryTarget: "BATTERY",          // "BATTERY" | "GEM" | "D20"
+    cherryTarget: "BATTERY",
     comboRepeats: 5,
-    magnetClicks: 3,                  // 0 = не открывать вкладку предметов
+    magnetClicks: 3,
     shotsPerBomb: 1,
     chargeStartGem: true,
     chargeStartInfinity: true,
     chargeUseD20: true,
     chargeEndGem: true,
     chargeEndInfinity: true,
+    chargeFireHoldEnabled: false,
+    chargeFireHoldMs: 1800,
     floorRespawnDelay: 400,
     farmSwitchDelayMs: 40,
+    farmTapHoldMs: 32,
     clickDelay: 110,
     farmFinishOresEnabled: true,
+    farmFinishMode: "HOLD",
+    farmFinishHoldMs: 200,
     farmFinishFixedTaps: 6,
     farmFinishTapDelayMs: 45,
+    holdTarget: "MINE",
+    holdCustomX: 720,
+    holdCustomY: 1280,
+    holdMethod: "HOLD",
+    holdDurationMs: 2500,
+    holdGapMs: 80,
     autoFarmMinutes: 15,
     autoChargeCycles: 1,
     autoFreebiesEnabled: true,
@@ -68,6 +77,11 @@ const DEFAULT_SETTINGS = {
     autoLootbugEnabled: true,
     lootbugCheckIntervalSec: 20,
     lootbugBuyChecked: true,
+    lootbugBuyRetries: 3,
+    humanizeEnabled: true,
+    humanizeVariancePct: 25,
+    tapHoldMs: 65,
+    tapJitterPx: 4,
     oledCurtainEnabled: true,
     oledCurtainOpacity: 95,
     hudDimEnabled: true,
@@ -80,7 +94,7 @@ const DEFAULT_SETTINGS = {
     batteryGuardEnabled: true,
     batteryMinPercent: 15,
     sleepTimerMinutes: 0,
-    sleepAction: "PAUSE",             // "PAUSE" | "EXIT" | "PROFILE"
+    sleepAction: "PAUSE",
     sleepTargetProfileId: "",
     eventCollectOres: true,
     eventOreSwipeMode: false,
@@ -92,7 +106,7 @@ const DEFAULT_SETTINGS = {
 
 const DEFAULT_LIFETIME = {
     totalMs: 0, farmThrows: 0, farmFinished: 0, chargeCycles: 0,
-    lootbugs: 0, freebies: 0, eventOres: 0
+    lootbugs: 0, freebies: 0, eventOres: 0, holdCycles: 0
 };
 
 const state = {
@@ -100,8 +114,8 @@ const state = {
     isDrawerOpen: true,
     isHudMinimized: false,
     isMenuOpen: false,
-    hudStyle: "SIDE",                 // "SIDE" | "TOP"
-    statsTab: 0,                      // 0 = Сессия, 1 = Темп/ч, 2 = Всего
+    hudStyle: "SIDE",
+    statsTab: 0,
     hudBrightUntilMs: 0,
     isHudCurrentlyDim: false,
     currentMode: "AUTO",
@@ -126,9 +140,36 @@ const state = {
     debugDryRun: false,
     stats: {
         activeMs: 0, farmThrows: 0, farmFinished: 0, chargeCycles: 0,
-        lootbugs: 0, freebies: 0, eventOres: 0
+        lootbugs: 0, freebies: 0, eventOres: 0, holdCycles: 0
     }
 };
+
+function randTri(minVal, maxVal, modeVal) {
+    if (maxVal <= minVal) return minVal;
+    let u = Math.random();
+    let c = (modeVal - minVal) / (maxVal - minVal);
+    if (c <= 0) c = 0.0001;
+    if (c >= 1) c = 0.9999;
+    if (u < c) return minVal + Math.sqrt(u * (maxVal - minVal) * (modeVal - minVal));
+    return maxVal - Math.sqrt((1 - u) * (maxVal - minVal) * (maxVal - modeVal));
+}
+
+function humanMs(baseMs, minFloor) {
+    let floor = (minFloor !== undefined) ? minFloor : 0;
+    if (baseMs <= floor) return floor;
+    if (!config.humanizeEnabled || config.humanizeVariancePct <= 0) return Math.round(baseMs);
+    let v = Math.min(80, Math.max(0, config.humanizeVariancePct)) / 100;
+    let lo = Math.max(floor, baseMs * (1 - v));
+    let hi = baseMs * (1 + v);
+    return Math.round(randTri(lo, hi, baseMs));
+}
+
+function humanCoord(val, radius) {
+    let r = Math.max(0, (radius !== undefined) ? radius : config.tapJitterPx);
+    if (r === 0) return Math.round(val);
+    if (!config.humanizeEnabled) return Math.round(val + random(-r, r));
+    return Math.round(randTri(val - r, val + r, val));
+}
 
 // ============================================================================
 // 2. ХРАНИЛИЩЕ, ПРОФИЛИ И СТАТИСТИКА (Storage)
@@ -399,6 +440,14 @@ const DebugOverlay = (function() {
                                         isOre ? "РУДА" : "", isOre ? "#22C55E" : "#64748B");
                                 }
                             }
+                        } else if (state.currentMode === "HOLD") {
+                            drawPoint(canvas, ox, oy, COORDS.mineCenter, "Кирка", "#38BDF8");
+                            drawPoint(canvas, ox, oy, COORDS.actionButton, "FIRE!", "#F87171");
+                            if (config.holdTarget === "CUSTOM") {
+                                drawPoint(canvas, ox, oy, { x: config.holdCustomX, y: config.holdCustomY }, "HoldTarget", "#FB923C");
+                            }
+                            drawPoint(canvas, ox, oy, COORDS.lootbugSpot, "Жук", "#A3E635");
+                            drawPoint(canvas, ox, oy, COORDS.shopButton, "Магазин", "#2DD4BF");
                         } else {
                             drawPoint(canvas, ox, oy, COORDS.mineCenter, "Кирка", "#38BDF8");
                             drawPoint(canvas, ox, oy, COORDS.transmuterBomb, "Transmuter", "#60A5FA");
@@ -779,19 +828,23 @@ const Hud = (function() {
     function buildStatsLine() {
         let s = state.stats, l = lifetimeStats;
         let isEventPhase = (state.currentMode === "EVENT" && state.eventHybridPhase === "EVENT");
+        let isHold = (state.currentMode === "HOLD");
         if (state.statsTab === 1) {
             if (s.activeMs < 5000) return "Темп/ч: расчёт...";
             let h = s.activeMs / 3600000;
             let r = (n) => Math.round(n / h);
+            if (isHold) return "Темп/ч: ✋" + r(s.holdCycles) + "  🪲" + r(s.lootbugs) + "  🎁" + r(s.freebies);
             return isEventPhase
                 ? ("Темп/ч: 🎄" + r(s.eventOres) + "  🪲" + r(s.lootbugs) + "  🎁" + r(s.freebies))
                 : ("Темп/ч: 💣" + r(s.farmThrows) + " (⛏" + r(s.farmFinished) + ")  ⚡" + r(s.chargeCycles));
         }
         if (state.statsTab === 2) {
+            if (isHold) return "Всего: ✋" + l.holdCycles + "  🪲" + l.lootbugs + "  🎁" + l.freebies;
             return isEventPhase
                 ? ("Всего: 🎄" + l.eventOres + "  🪲" + l.lootbugs + "  🎁" + l.freebies)
                 : ("Всего: 💣" + l.farmThrows + " (⛏" + l.farmFinished + ")  ⚡" + l.chargeCycles);
         }
+        if (isHold) return "Сессия: ✋" + s.holdCycles + "  🪲" + s.lootbugs + "  🎁" + s.freebies;
         return isEventPhase
             ? ("Сессия: 🎄" + s.eventOres + "  🪲" + s.lootbugs + "  🎁" + s.freebies)
             : ("Сессия: 💣" + s.farmThrows + " (⛏" + s.farmFinished + ")  ⚡" + s.chargeCycles + "  🪲" + s.lootbugs);
@@ -848,7 +901,8 @@ const Hud = (function() {
                     FARM:   { text: "💣 Фарм",   bg: "#2563EB" },
                     CHARGE: { text: "⚡ Заряд",  bg: "#7C3AED" },
                     AUTO:   { text: "🔄 Авто",   bg: "#0D9488" },
-                    EVENT:  { text: "🎄 Ивент",  bg: "#BE185D" }
+                    EVENT:  { text: "🎄 Ивент",  bg: "#BE185D" },
+                    HOLD:   { text: "✋ Удерж.", bg: "#EA580C" }
                 };
                 let m = map[state.currentMode] || map.AUTO;
                 win.sBtnMode.setText(m.text);
@@ -931,6 +985,11 @@ const Hud = (function() {
                     } else {
                         infoText = "🎄 Ивент 24/7";
                     }
+                } else if (state.currentMode === "HOLD") {
+                    pct = 1;
+                    fillColor = "#EA580C";
+                    let tName = (config.holdTarget === "FIRE") ? "Огонь" : (config.holdTarget === "CUSTOM" ? "Точка" : "Кирка");
+                    infoText = "✋ " + tName + (config.holdMethod === "HOLD" ? " (заж.)" : " (клики)");
                 } else {
                     infoText = (state.currentMode === "FARM") ? "Фарм (Slow)" : "Зарядка (All)";
                 }
@@ -1207,36 +1266,38 @@ const Vision = (function() {
 // ============================================================================
 
 const Runners = (function() {
-    function safeClick(pt, ignorePause, label) {
+    function tapPoint(x, y, holdOverrideMs, label, ignorePause, jitter) {
         if (!ignorePause && state.isPaused) return false;
-        if (!Engine.isGameForeground(!ignorePause)) return false;
-        let rx = pt.x + random(-4, 4), ry = pt.y + random(-4, 4);
+        if (!Engine.isGameForeground(!ignorePause, false)) return false;
+        let rx = humanCoord(x, jitter);
+        let ry = humanCoord(y, jitter);
         if (state.debugDryRun) {
             DebugOverlay.recordClick(rx, ry, label || "", true);
             return true;
         }
         DebugOverlay.recordClick(rx, ry, label || "", false);
-        click(rx, ry);
+        let hold = (holdOverrideMs !== undefined && holdOverrideMs !== null) ? holdOverrideMs : config.tapHoldMs;
+        if (hold > 0) {
+            press(rx, ry, humanMs(hold, 18));
+        } else {
+            click(rx, ry);
+        }
         return true;
     }
 
-    function rawClick(x, y, label) {
-        if (state.debugDryRun) {
-            DebugOverlay.recordClick(x, y, label || "", true);
-            return true;
-        }
-        DebugOverlay.recordClick(x, y, label || "", false);
-        click(x, y);
-        return true;
+    function safeClick(pt, ignorePause, label, holdOverrideMs) {
+        return tapPoint(pt.x, pt.y, holdOverrideMs, label, ignorePause, config.tapJitterPx);
     }
 
-    function rawPress(x, y, ms, label) {
+    function rawPress(x, y, ms, label, jitter) {
+        let rx = humanCoord(x, jitter);
+        let ry = humanCoord(y, jitter);
         if (state.debugDryRun) {
-            DebugOverlay.recordClick(x, y, label || "", true);
+            DebugOverlay.recordClick(rx, ry, label || "Удерж.", true);
             return true;
         }
-        DebugOverlay.recordClick(x, y, label || "", false);
-        press(x, y, ms);
+        DebugOverlay.recordClick(rx, ry, label || "Удерж.", false);
+        press(rx, ry, humanMs(ms, 40));
         return true;
     }
 
@@ -1246,7 +1307,7 @@ const Runners = (function() {
             return true;
         }
         DebugOverlay.recordClick(x1, y1, label || "Свайп", false);
-        swipe(x1, y1, x2, y2, ms);
+        swipe(x1 + random(-5, 5), y1 + random(-5, 5), x2 + random(-5, 5), y2 + random(-5, 5), humanMs(ms, 120));
         return true;
     }
 
@@ -1254,19 +1315,35 @@ const Runners = (function() {
         if (!Vision.isLootbugOpen(curImg)) return curImg;
         if (state.debugDryRun) return curImg;
 
-        if (config.lootbugBuyChecked && Vision.isBuyCheckedActive(curImg)) {
-            safeClick(COORDS.lootbugBuyChecked, false, "BuyChecked");
-            sleep(350);
-            curImg = rawCapture();
+        let bought = false;
+        if (config.lootbugBuyChecked) {
+            let tries = Math.max(1, config.lootbugBuyRetries || 3);
+            for (let t = 0; t < tries && !state.isPaused; t++) {
+                if (!Vision.isLootbugOpen(curImg) || !Vision.isBuyCheckedActive(curImg)) break;
+                safeClick(COORDS.lootbugBuyChecked, false, "BuyChecked");
+                sleep(humanMs(360, 260));
+                curImg = rawCapture();
+                if (!curImg) break;
+                if (!Vision.isLootbugOpen(curImg) || !Vision.isBuyCheckedActive(curImg)) {
+                    bought = true;
+                    break;
+                }
+            }
         }
-        if (Vision.isLootbugOpen(curImg)) {
+
+        for (let c = 0; c < 2 && Vision.isLootbugOpen(curImg) && !state.isPaused; c++) {
             safeClick(COORDS.lootbugCloseBotX, false, "Закр.Жука");
-            sleep(280);
+            sleep(humanMs(280, 200));
             curImg = rawCapture();
         }
-        state.stats.lootbugs++;
-        lifetimeStats.lootbugs++;
-        toast("🪲 Жук обработан!");
+
+        if (!Vision.isLootbugOpen(curImg)) {
+            state.stats.lootbugs++;
+            lifetimeStats.lootbugs++;
+            toast(bought ? "🪲 Жук куплен и закрыт!" : "🪲 Жук обработан!");
+        } else {
+            toast("🪲 Жук: окно не закрылось");
+        }
         return curImg;
     }
 
@@ -1276,59 +1353,51 @@ const Runners = (function() {
         if (!Vision.isShopOpen(curImg)) {
             toast("🎁 Найден Freebie! Открываю магазин...");
             if (!safeClick(COORDS.shopButton, false, "Магазин")) return curImg;
-            sleep(500);
+            sleep(humanMs(500, 350));
             curImg = rawCapture();
         }
 
         let claimPos = Vision.findClaimButton(curImg);
         for (let i = 0; i < 4 && !claimPos && !state.isPaused; i++) {
-            if (!Engine.isGameForeground(true)) return curImg;
+            if (!Engine.isGameForeground(true, true)) return curImg;
             rawSwipe(720, 2000, 720, 850, 320, "Скролл вниз");
-            sleep(380);
+            sleep(humanMs(380, 260));
             claimPos = Vision.findClaimButton(rawCapture());
         }
         for (let i = 0; i < 6 && !claimPos && !state.isPaused; i++) {
-            if (!Engine.isGameForeground(true)) return curImg;
+            if (!Engine.isGameForeground(true, true)) return curImg;
             rawSwipe(720, 900, 720, 2100, 320, "Скролл вверх");
-            sleep(380);
+            sleep(humanMs(380, 260));
             claimPos = Vision.findClaimButton(rawCapture());
         }
 
         if (claimPos && !state.isPaused) {
-            safeClick(claimPos, false, "Claim!");
-            sleep(480);
-            state.stats.freebies++;
-            lifetimeStats.freebies++;
-            state.lastFireSyncCheck = 0;
-            toast("🎁 Freebie Pack забран!");
+            if (safeClick(claimPos, false, "Claim!")) {
+                sleep(humanMs(480, 340));
+                state.stats.freebies++;
+                lifetimeStats.freebies++;
+                state.lastFireSyncCheck = 0;
+                toast("🎁 Freebie Pack забран!");
+            }
         }
 
         curImg = rawCapture();
-        if (Vision.isShopOpen(curImg)) {
+        for (let c = 0; c < 2 && Vision.isShopOpen(curImg) && !state.isPaused; c++) {
             safeClick(COORDS.shopCloseX, false, "Закр.Маг");
-            sleep(400);
+            sleep(humanMs(380, 260));
             curImg = rawCapture();
-            if (Vision.isShopOpen(curImg)) {
-                safeClick(COORDS.shopCloseX, false, "Закр.Маг2");
-                sleep(320);
-                curImg = rawCapture();
-            }
         }
         return curImg;
     }
 
-    function runUnifiedCheck(wantedFireMode, doLootbug, doFreebie, ignorePause) {
+    function runUnifiedCheck(wantedFireMode, doLootbug, doFreebie, ignorePause, allowWatchdog) {
         if (!ignorePause && state.isPaused) return true;
-        if (!Engine.isGameForeground(!ignorePause)) return false;
+        if (!Engine.isGameForeground(!ignorePause, true)) return false;
 
         if (doLootbug) {
             state.lastLootbugCheck = Date.now();
-            if (!state.debugDryRun) {
-                rawClick(COORDS.lootbugSpot.x + random(-8, 8), COORDS.lootbugSpot.y + random(-8, 8), "Поиск жука");
-                sleep(300);
-            } else {
-                rawClick(COORDS.lootbugSpot.x, COORDS.lootbugSpot.y, "Поиск жука");
-            }
+            tapPoint(COORDS.lootbugSpot.x, COORDS.lootbugSpot.y, config.tapHoldMs, "Поиск жука", ignorePause, 8);
+            if (!state.debugDryRun) sleep(humanMs(300, 220));
         }
 
         return Screen.withCurtainHidden(function(rawCapture) {
@@ -1344,7 +1413,7 @@ const Runners = (function() {
                 state.watchdogMissCount = 0;
             }
 
-            if (config.watchdogEnabled && !state.debugDryRun) {
+            if (allowWatchdog !== false && config.watchdogEnabled && !state.debugDryRun) {
                 if (!Vision.isBombTabOpen(img)) {
                     if (Vision.isEventOpen(img))      { safeClick(COORDS.eventCloseX, ignorePause, "Закр.Ивент"); sleep(400); }
                     else if (Vision.isShopOpen(img))  { safeClick(COORDS.shopCloseX, ignorePause, "Закр.Маг");    sleep(420); }
@@ -1406,7 +1475,7 @@ const Runners = (function() {
     }
 
     function ensureFireMode(targetMode, ignorePause) {
-        return runUnifiedCheck(targetMode, false, false, ignorePause);
+        return runUnifiedCheck(targetMode, false, false, ignorePause, true);
     }
 
     function isChargeActive() {
@@ -1418,22 +1487,35 @@ const Runners = (function() {
     function fireBomb(coord, times, label) {
         if (state.isPaused || !isChargeActive()) return false;
         if (!safeClick(coord, false, label)) return false;
-        sleep(config.clickDelay + random(0, 20));
+        sleep(humanMs(config.clickDelay, 20));
+        if (config.chargeFireHoldEnabled) {
+            if (state.isPaused || !isChargeActive()) return false;
+            if (!Engine.isGameForeground(true, false)) return false;
+            rawPress(COORDS.actionButton.x, COORDS.actionButton.y, config.chargeFireHoldMs, "Заж.Огня", config.tapJitterPx);
+            sleep(humanMs(config.clickDelay, 20));
+            return true;
+        }
         for (let i = 0; i < times; i++) {
             if (state.isPaused || !isChargeActive()) return false;
             if (!safeClick(COORDS.actionButton, false, "Выстрел")) return false;
-            sleep(config.clickDelay + random(0, 20));
+            sleep(humanMs(config.clickDelay, 20));
         }
         return true;
     }
 
-    function finishOresFixed() {
+    function finishOres() {
         if (!config.farmFinishOresEnabled || state.isPaused) return;
+        if (config.farmFinishMode === "HOLD") {
+            if (!Engine.isGameForeground(true, false)) return;
+            rawPress(COORDS.mineCenter.x, COORDS.mineCenter.y, config.farmFinishHoldMs, "Кирка (удерж.)", 22);
+            state.stats.farmFinished++;
+            lifetimeStats.farmFinished++;
+            return;
+        }
         let taps = Math.max(1, config.farmFinishFixedTaps);
         for (let k = 0; k < taps && !state.isPaused; k++) {
-            if (!Engine.isGameForeground(true)) return;
-            rawClick(COORDS.mineCenter.x + random(-25, 25), COORDS.mineCenter.y + random(-25, 25), "Кирка");
-            sleep(config.farmFinishTapDelayMs + random(0, 12));
+            if (!tapPoint(COORDS.mineCenter.x, COORDS.mineCenter.y, config.farmTapHoldMs, "Кирка", false, 22)) return;
+            if (config.farmFinishTapDelayMs > 0) sleep(humanMs(config.farmFinishTapDelayMs, 0));
         }
         state.stats.farmFinished++;
         lifetimeStats.farmFinished++;
@@ -1444,6 +1526,7 @@ const Runners = (function() {
             sleep(180);
         }
         state.justResumedAt = 0;
+        if (!Engine.isGameForeground(true, true)) return;
 
         let now = Date.now();
         let needSync = (now - state.lastFireSyncCheck >= 8000);
@@ -1451,43 +1534,44 @@ const Runners = (function() {
         let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000);
 
         if (needSync || needLootbug || needFreebie) {
-            if (!runUnifiedCheck("SLOW", needLootbug, needFreebie, false)) return;
+            if (!runUnifiedCheck("SLOW", needLootbug, needFreebie, false, true)) return;
         }
         if (state.isPaused) return;
 
         if (state.debugDryRun) {
-            rawClick(COORDS.transmuterBomb.x, COORDS.transmuterBomb.y, "Transmuter");
+            tapPoint(COORDS.transmuterBomb.x, COORDS.transmuterBomb.y, config.farmTapHoldMs, "Transmuter");
             sleep(140);
-            rawClick(COORDS.bombOfPlenty.x, COORDS.bombOfPlenty.y, "Plenty");
+            tapPoint(COORDS.bombOfPlenty.x, COORDS.bombOfPlenty.y, config.farmTapHoldMs, "Plenty");
             sleep(400);
             return;
         }
 
-        let d = Math.max(15, config.farmSwitchDelayMs);
-        if (!safeClick(COORDS.transmuterBomb, false, "Transmuter")) return;
-        sleep(d + random(0, 8));
-        if (state.isPaused || !safeClick(COORDS.actionButton, false, "FIRE")) return;
-        sleep(d + random(0, 8));
-        if (state.isPaused || !safeClick(COORDS.bombOfPlenty, false, "Plenty")) return;
-        sleep(d + random(0, 8));
-        if (state.isPaused || !safeClick(COORDS.actionButton, false, "FIRE")) return;
+        let d = Math.max(0, config.farmSwitchDelayMs);
+        let fastHold = config.farmTapHoldMs;
+        if (!safeClick(COORDS.transmuterBomb, false, "Transmuter", fastHold)) return;
+        if (d > 0) sleep(humanMs(d, 0));
+        if (state.isPaused || !safeClick(COORDS.actionButton, false, "FIRE", fastHold)) return;
+        if (d > 0) sleep(humanMs(d, 0));
+        if (state.isPaused || !safeClick(COORDS.bombOfPlenty, false, "Plenty", fastHold)) return;
+        if (d > 0) sleep(humanMs(d, 0));
+        if (state.isPaused || !safeClick(COORDS.actionButton, false, "FIRE", fastHold)) return;
 
         state.stats.farmThrows++;
         lifetimeStats.farmThrows++;
 
         if (config.farmFinishOresEnabled) {
-            let preTapWait = Math.min(config.floorRespawnDelay, 180);
-            if (preTapWait > 0) sleep(preTapWait);
-            finishOresFixed();
-            let restWait = Math.max(80, config.floorRespawnDelay - 240);
-            sleep(restWait + random(0, 30));
-        } else {
-            sleep(config.floorRespawnDelay + random(0, 40));
+            let preTapWait = Math.min(config.floorRespawnDelay, 120);
+            if (preTapWait > 0) sleep(humanMs(preTapWait, 0));
+            finishOres();
+            let restWait = Math.max(0, config.floorRespawnDelay - preTapWait);
+            if (restWait > 0) sleep(humanMs(restWait, 0));
+        } else if (config.floorRespawnDelay > 0) {
+            sleep(humanMs(config.floorRespawnDelay, 0));
         }
     }
 
     function runChargeCycle() {
-        if (!runUnifiedCheck("ALL", false, false, false)) return;
+        if (!runUnifiedCheck("ALL", false, false, false, true)) return;
         if (state.isPaused || !isChargeActive()) return;
 
         if (config.chargeStartGem)      fireBomb(COORDS.gemBomb, config.shotsPerBomb, "Gem");
@@ -1516,16 +1600,16 @@ const Runners = (function() {
         if (config.magnetClicks > 0 && safeClick(COORDS.tabItems, false, "TabItems")) {
             state.insideItemsTab = true;
             try {
-                sleep(250);
+                sleep(humanMs(250, 160));
                 if (!state.isPaused && isChargeActive() && safeClick(COORDS.chargeMagnet, false, "Magnet")) {
-                    sleep(150);
+                    sleep(humanMs(150, 90));
                     for (let i = 0; i < config.magnetClicks && !state.isPaused && isChargeActive(); i++) {
                         safeClick(COORDS.actionButton, false, "Магнит!");
-                        sleep(130);
+                        sleep(humanMs(130, 70));
                     }
                 }
             } finally {
-                if (Engine.isGameForeground(false) && !state.debugDryRun) {
+                if (Engine.isGameForeground(false, true) && !state.debugDryRun) {
                     safeClick(COORDS.tabBombs, true, "TabBombs");
                     sleep(250);
                 }
@@ -1542,10 +1626,51 @@ const Runners = (function() {
         let needLootbug = config.autoLootbugEnabled && (now - state.lastLootbugCheck >= config.lootbugCheckIntervalSec * 1000);
         let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000);
         if (!state.isPaused && (needLootbug || needFreebie)) {
-            runUnifiedCheck(null, needLootbug, needFreebie, false);
+            runUnifiedCheck(null, needLootbug, needFreebie, false, true);
         }
 
-        sleep(200 + random(0, 50));
+        sleep(humanMs(200, 80));
+    }
+
+    function runHoldStep() {
+        if (!Engine.isGameForeground(true, true)) return;
+        let now = Date.now();
+        let needLootbug = config.autoLootbugEnabled && (now - state.lastLootbugCheck >= config.lootbugCheckIntervalSec * 1000);
+        let needFreebie = config.autoFreebiesEnabled && (now - state.lastFreebieCheck >= config.freebieCheckIntervalSec * 1000);
+
+        if (needLootbug || needFreebie) {
+            if (!runUnifiedCheck(null, needLootbug, needFreebie, false, false)) return;
+        }
+        if (state.isPaused) return;
+
+        let pt = COORDS.mineCenter;
+        let lbl = "Удерж.Кирки";
+        let jit = 22;
+        if (config.holdTarget === "FIRE") {
+            pt = COORDS.actionButton;
+            lbl = "Удерж.Огня";
+            jit = config.tapJitterPx;
+        } else if (config.holdTarget === "CUSTOM") {
+            pt = { x: config.holdCustomX, y: config.holdCustomY };
+            lbl = "Своя точка";
+            jit = config.tapJitterPx;
+        }
+
+        if (config.holdMethod === "HOLD") {
+            if (!rawPress(pt.x, pt.y, config.holdDurationMs, lbl, jit)) return;
+            if (!state.debugDryRun) {
+                state.stats.holdCycles++;
+                lifetimeStats.holdCycles++;
+            }
+            if (config.holdGapMs > 0) sleep(humanMs(config.holdGapMs, 10));
+        } else {
+            if (!tapPoint(pt.x, pt.y, config.tapHoldMs, lbl, false, jit)) return;
+            if (!state.debugDryRun) {
+                state.stats.holdCycles++;
+                lifetimeStats.holdCycles++;
+            }
+            if (config.holdGapMs > 0) sleep(humanMs(config.holdGapMs, 10));
+        }
     }
 
     function ensureInsideEventFromImg(rawCapture, img) {
@@ -1587,6 +1712,7 @@ const Runners = (function() {
     }
 
     function runEventStep() {
+        if (!Engine.isGameForeground(true, true)) return;
         let now = Date.now();
 
         if (config.oledCurtainEnabled && config.eventOreSwipeMode && config.eventCollectOres && !state.debugDryRun) {
@@ -1613,15 +1739,17 @@ const Runners = (function() {
                 });
                 if (!ok) return;
             }
-            if (state.isPaused || !Engine.isGameForeground(true)) return;
-            rawSwipe(360, 850, 360, 2255, 500, "Колонка 1");
-            sleep(60);
-            if (!state.isPaused && Engine.isGameForeground(true)) {
-                rawSwipe(1080, 2255, 1080, 850, 500, "Колонка 2");
+            if (state.isPaused || !Engine.isGameForeground(true, false)) return;
+            let sw1 = rawSwipe(360, 850, 360, 2255, 500, "Колонка 1");
+            sleep(humanMs(60, 30));
+            let sw2 = false;
+            if (!state.isPaused && Engine.isGameForeground(true, false)) {
+                sw2 = rawSwipe(1080, 2255, 1080, 850, 500, "Колонка 2");
             }
-            state.stats.eventOres += 2;
-            lifetimeStats.eventOres += 2;
-            sleep(config.eventLoopDelayMs);
+            let gained = (sw1 ? 1 : 0) + (sw2 ? 1 : 0);
+            state.stats.eventOres += gained;
+            lifetimeStats.eventOres += gained;
+            sleep(humanMs(config.eventLoopDelayMs, 80));
             return;
         }
 
@@ -1658,27 +1786,31 @@ const Runners = (function() {
 
         if (config.eventCollectOres) {
             if (config.eventOreSwipeMode) {
-                if (!Engine.isGameForeground(true)) return;
-                rawSwipe(360, 850, 360, 2255, 500, "Колонка 1");
-                sleep(60);
-                if (!state.isPaused && Engine.isGameForeground(true)) {
-                    rawSwipe(1080, 2255, 1080, 850, 500, "Колонка 2");
+                if (!Engine.isGameForeground(true, false)) return;
+                let sw1 = rawSwipe(360, 850, 360, 2255, 500, "Колонка 1");
+                sleep(humanMs(60, 30));
+                let sw2 = false;
+                if (!state.isPaused && Engine.isGameForeground(true, false)) {
+                    sw2 = rawSwipe(1080, 2255, 1080, 850, 500, "Колонка 2");
                 }
                 if (!state.debugDryRun) {
-                    state.stats.eventOres += 2;
-                    lifetimeStats.eventOres += 2;
+                    let gained = (sw1 ? 1 : 0) + (sw2 ? 1 : 0);
+                    state.stats.eventOres += gained;
+                    lifetimeStats.eventOres += gained;
                 }
             } else {
                 for (let i = 0; i < oresToTap.length && !state.isPaused; i++) {
                     let pt = oresToTap[i];
+                    let ok = false;
                     if (config.eventOreHoldMs > 55) {
-                        if (!Engine.isGameForeground(true)) return;
-                        rawPress(pt.x + random(-5, 5), pt.y + random(-5, 5), config.eventOreHoldMs, "Руда");
-                        sleep(25);
+                        if (!Engine.isGameForeground(true, false)) return;
+                        ok = rawPress(pt.x, pt.y, config.eventOreHoldMs, "Руда", 5);
+                        sleep(humanMs(25, 12));
                     } else {
-                        if (!safeClick(pt, false, "Руда")) return;
-                        sleep(45);
+                        ok = safeClick(pt, false, "Руда");
+                        sleep(humanMs(45, 20));
                     }
+                    if (!ok) return;
                     if (!state.debugDryRun) {
                         state.stats.eventOres++;
                         lifetimeStats.eventOres++;
@@ -1689,7 +1821,7 @@ const Runners = (function() {
 
         let delay = config.oledCurtainEnabled ? Math.max(1500, config.eventLoopDelayMs) : config.eventLoopDelayMs;
         if (state.debugDryRun) delay = Math.max(550, config.eventLoopDelayMs);
-        sleep(delay + random(0, 40));
+        sleep(humanMs(delay, 80));
     }
 
     function runOneShotDiagnostic() {
@@ -1722,6 +1854,7 @@ const Runners = (function() {
         runFarmStep: runFarmStep,
         runChargeCycle: runChargeCycle,
         runEventStep: runEventStep,
+        runHoldStep: runHoldStep,
         runOneShotDiagnostic: runOneShotDiagnostic,
         exitEvent: function() {
             state.lastEventVerifiedMs = 0;
@@ -1737,99 +1870,120 @@ const Runners = (function() {
 // 7. ДВИЖОК И НАСТРОЙКИ С ХЛЕБНЫМИ КРОШКАМИ (Engine & Menus)
 // ============================================================================
 
-const Engine = {
-    isGameForeground: function(autoPause) {
-        if (!config.safetyCheckEnabled) return true;
-        let pkg = currentPackage();
-        if (pkg === GAME_PACKAGE) return true;
-        if (pkg === context.getPackageName()) {
-            sleep(250);
-            if (currentPackage() === GAME_PACKAGE) return true;
-        }
-        if (autoPause && !state.isPaused) {
-            Engine.setPaused(true);
-            toast("Игра не активна — автопауза");
-        }
-        return false;
-    },
-    isBatteryLow: function() {
-        if (!config.batteryGuardEnabled) return false;
-        try {
-            return !device.isCharging() && device.getBattery() > 0 && device.getBattery() <= config.batteryMinPercent;
-        } catch (e) { return false; }
-    },
-    setPaused: function(paused) {
-        state.isPaused = paused;
-        if (paused) {
-            Storage.saveLifetime();
-            Screen.restore();
-            Hud.wake();
-        } else {
-            state.justResumedAt = Date.now();
-            state.lastEventVerifiedMs = 0;
-            state.hudBrightUntilMs = Date.now() + 2500;
-            Screen.dim();
-        }
-        Hud.setPausedUI(paused);
-        if (config.autoCollapseOnStart) Hud.setDrawerOpen(paused);
-        Hud.syncDim();
-        Hud.updateTelemetry();
-    },
-    toggleRun: function() {
-        Hud.wake();
-        if (state.isPaused) {
-            if (!Engine.isGameForeground(false)) return toast("Откройте Idle Obelisk Miner!");
-            if (Engine.isBatteryLow()) return toast("🔋 Заряд ≤ " + config.batteryMinPercent + "%! Подключите зарядку.");
-            state.lastFireSyncCheck = 0;
-            state.watchdogMissCount = 0;
-            Engine.setPaused(false);
-            toast(state.debugDryRun ? "Запуск (ТЕСТ БЕЗ КЛИКОВ)" : "Запуск");
-        } else {
-            Engine.setPaused(true);
-            toast("Пауза");
-        }
-    },
-    switchMode: function(newMode, syncFire) {
-        Hud.wake();
-        state.currentMode = newMode;
-        state.autoPhase = "FARM";
-        state.autoFarmElapsedMs = 0;
-        state.autoChargeDone = 0;
-        state.eventHybridPhase = "EVENT";
-        state.eventElapsedMs = 0;
-        state.eventChargeDone = 0;
-        state.lastEventVerifiedMs = 0;
-        state.watchdogMissCount = 0;
-        state.lastFireSyncCheck = 0;
-        Hud.updateModeBtn();
+const Engine = (function() {
+    let lastFgPkg = "";
+    let lastFgCheckAt = 0;
 
-        if (syncFire && !state.debugDryRun) {
-            let gen = ++state.fireSyncGeneration;
-            threads.start(function() {
-                try {
-                    if (gen !== state.fireSyncGeneration || !Engine.isGameForeground(false)) return;
-                    if (newMode === "EVENT") return toast("Режим: 🎄 Ивент");
-                    let wanted = (newMode === "CHARGE") ? "ALL" : "SLOW";
-                    if (Runners.ensureFireMode(wanted, true)) {
-                        toast("Режим: " + newMode + " (Fire " + wanted + ")");
+    return {
+        resetFgCache: function() {
+            lastFgCheckAt = 0;
+            lastFgPkg = "";
+        },
+        isGameForeground: function(autoPause, forceFresh) {
+            if (!config.safetyCheckEnabled) return true;
+            let now = Date.now();
+            if (!forceFresh && (now - lastFgCheckAt < 450) && lastFgPkg === GAME_PACKAGE) {
+                return true;
+            }
+            let pkg = currentPackage();
+            lastFgCheckAt = now;
+            lastFgPkg = pkg;
+            if (pkg === GAME_PACKAGE) return true;
+            if (pkg === context.getPackageName()) {
+                sleep(250);
+                pkg = currentPackage();
+                lastFgCheckAt = Date.now();
+                lastFgPkg = pkg;
+                if (pkg === GAME_PACKAGE) return true;
+            }
+            if (autoPause && !state.isPaused) {
+                Engine.setPaused(true);
+                toast("Игра не активна — автопауза");
+            }
+            return false;
+        },
+        isBatteryLow: function() {
+            if (!config.batteryGuardEnabled) return false;
+            try {
+                return !device.isCharging() && device.getBattery() > 0 && device.getBattery() <= config.batteryMinPercent;
+            } catch (e) { return false; }
+        },
+        setPaused: function(paused) {
+            state.isPaused = paused;
+            if (paused) {
+                Storage.saveLifetime();
+                Screen.restore();
+                Hud.wake();
+            } else {
+                Engine.resetFgCache();
+                state.justResumedAt = Date.now();
+                state.lastEventVerifiedMs = 0;
+                state.hudBrightUntilMs = Date.now() + 2500;
+                Screen.dim();
+            }
+            Hud.setPausedUI(paused);
+            if (config.autoCollapseOnStart) Hud.setDrawerOpen(paused);
+            Hud.syncDim();
+            Hud.updateTelemetry();
+        },
+        toggleRun: function() {
+            Hud.wake();
+            if (state.isPaused) {
+                if (!Engine.isGameForeground(false, true)) return toast("Откройте Idle Obelisk Miner!");
+                if (Engine.isBatteryLow()) return toast("🔋 Заряд ≤ " + config.batteryMinPercent + "%! Подключите зарядку.");
+                state.lastFireSyncCheck = 0;
+                state.watchdogMissCount = 0;
+                Engine.setPaused(false);
+                toast(state.debugDryRun ? "Запуск (ТЕСТ БЕЗ КЛИКОВ)" : "Запуск");
+            } else {
+                Engine.setPaused(true);
+                toast("Пауза");
+            }
+        },
+        switchMode: function(newMode, syncFire) {
+            Hud.wake();
+            state.currentMode = newMode;
+            state.autoPhase = "FARM";
+            state.autoFarmElapsedMs = 0;
+            state.autoChargeDone = 0;
+            state.eventHybridPhase = "EVENT";
+            state.eventElapsedMs = 0;
+            state.eventChargeDone = 0;
+            state.lastEventVerifiedMs = 0;
+            state.watchdogMissCount = 0;
+            state.lastFireSyncCheck = 0;
+            Hud.updateModeBtn();
+
+            if (syncFire && !state.debugDryRun) {
+                let gen = ++state.fireSyncGeneration;
+                threads.start(function() {
+                    try {
+                        if (gen !== state.fireSyncGeneration || !Engine.isGameForeground(false, true)) return;
+                        if (newMode === "EVENT") return toast("Режим: 🎄 Ивент");
+                        if (newMode === "HOLD") return toast("Режим: ✋ Удержание");
+                        let wanted = (newMode === "CHARGE") ? "ALL" : "SLOW";
+                        if (Runners.ensureFireMode(wanted, true)) {
+                            toast("Режим: " + newMode + " (Fire " + wanted + ")");
+                        }
+                    } catch (e) {
+                        console.error(e);
                     }
-                } catch (e) {
-                    console.error(e);
-                }
-            });
+                });
+            }
+        },
+        exitApp: function() {
+            Storage.saveLifetime();
+            Screen.close();
+            Hud.close();
+            exit();
         }
-    },
-    exitApp: function() {
-        Storage.saveLifetime();
-        Screen.close();
-        Hud.close();
-        exit();
-    }
-};
+    };
+})();
 
 const Menus = (function() {
-    const modeLabel = (m) => ({ FARM: "💣 Фарм", CHARGE: "⚡ Зарядка", AUTO: "🔄 Авто-цикл", EVENT: "🎄 Ивент" }[m] || m);
+    const modeLabel = (m) => ({ FARM: "💣 Фарм", CHARGE: "⚡ Зарядка", AUTO: "🔄 Авто-цикл", EVENT: "🎄 Ивент", HOLD: "✋ Удержание" }[m] || m);
     const cherryLabel = (t) => ({ GEM: "💎 Gem", D20: "🎲 D20", BATTERY: "🔋 Battery" }[t || config.cherryTarget]);
+    const holdTargetLabel = () => ({ MINE: "⛏ Центр шахты", FIRE: "🔥 Кнопка огня", CUSTOM: "📍 " + config.holdCustomX + ", " + config.holdCustomY }[config.holdTarget] || "⛏ Центр шахты");
     const sleepActionLabel = () => {
         if (config.sleepAction === "EXIT") return "✖ Закрыть скрипт";
         if (config.sleepAction === "PROFILE") {
@@ -1867,29 +2021,46 @@ const Menus = (function() {
                 "💎 Gem в конце цикла: " + (config.chargeEndGem ? "ВКЛ" : "ВЫКЛ"),
                 "♾ Infinity в конце цикла: " + (config.chargeEndInfinity ? "ВКЛ" : "ВЫКЛ"),
                 "🧲 Кликов по магниту: " + config.magnetClicks + (config.magnetClicks === 0 ? " (пропуск)" : " шт."),
+                "🔥 Зажимать Огонь при сбросе: " + (config.chargeFireHoldEnabled ? ("ВКЛ (" + config.chargeFireHoldMs + "мс)") : "ВЫКЛ (тапы)"),
                 "⬅ Назад"
             ]);
-            if (c === -1 || c === 6) break;
+            if (c === -1 || c === 7) break;
             if (c === 0) toggleKey("chargeStartGem");
             else if (c === 1) toggleKey("chargeStartInfinity");
             else if (c === 2) toggleKey("chargeUseD20");
             else if (c === 3) toggleKey("chargeEndGem");
             else if (c === 4) toggleKey("chargeEndInfinity");
             else if (c === 5) promptInt(bc, "Кликов по Charge Magnet (0 = пропускать)", "magnetClicks", 0);
+            else if (c === 6) {
+                toggleKey("chargeFireHoldEnabled");
+                if (config.chargeFireHoldEnabled) promptInt(bc, "Длительность зажатия Огня (мс, 100–5000)", "chargeFireHoldMs", 100, 5000);
+            }
         }
     }
 
     const ALL_SETTINGS = [
-        { cat: "FARM", kw: "задержка переключение трансмут изобилие бомб", label: () => "⚡ Задержка между бомбами: " + config.farmSwitchDelayMs + " мс",
-          action: (bc) => promptInt(bc, "Задержка между Transmuter и Plenty (мс, 15–200)", "farmSwitchDelayMs", 15, 200) },
+        { cat: "FARM", kw: "нажатие тап press скорость фарм ускорить", label: () => "⚡ Нажатие в Фарме: " + (config.farmTapHoldMs > 0 ? config.farmTapHoldMs + " мс (press)" : "Обычный click()"),
+          action: (bc) => promptInt(bc, "Длительность нажатия в Фарме (мс, 20–40 = быстро, 0 = click)", "farmTapHoldMs", 0, 150) },
+        { cat: "FARM", kw: "задержка переключение трансмут изобилие бомб", label: () => "⚡ Пауза между бомбами: " + config.farmSwitchDelayMs + " мс",
+          action: (bc) => promptInt(bc, "Задержка между Transmuter и Plenty (мс, 0–200)", "farmSwitchDelayMs", 0, 200) },
         { cat: "FARM", kw: "пауза этажа возрождение", label: () => "⏱ Пауза этажа: " + config.floorRespawnDelay + " мс",
-          action: (bc) => promptInt(bc, "Пауза этажа (мс)", "floorRespawnDelay", 0) },
+          action: (bc) => promptInt(bc, "Пауза этажа (мс, от 0)", "floorRespawnDelay", 0) },
         { cat: "FARM", kw: "кирка добивать руду", label: () => "⛏ Добивать руду киркой: " + (config.farmFinishOresEnabled ? "ВКЛ" : "ВЫКЛ"),
           action: () => toggleKey("farmFinishOresEnabled") },
-        { cat: "FARM", kw: "ударов фикс кирка сколько раз", label: () => "🔨 Ударов киркой после бомб: " + config.farmFinishFixedTaps + " шт.",
-          action: (bc) => promptInt(bc, "Сколько ударов киркой делать (1–30)", "farmFinishFixedTaps", 1, 30) },
-        { cat: "FARM", kw: "скорость пауза ударов кирки", label: () => "⚡ Скорость ударов кирки: " + config.farmFinishTapDelayMs + " мс",
-          action: (bc) => promptInt(bc, "Пауза между ударами кирки (мс, 20–300)", "farmFinishTapDelayMs", 20, 300) },
+        { cat: "FARM", kw: "способ добивания удержание удары кирка", label: () => "✋ Способ добивания: " + (config.farmFinishMode === "HOLD" ? "Удержание (" + config.farmFinishHoldMs + " мс)" : "Удары (" + config.farmFinishFixedTaps + "×" + config.farmFinishTapDelayMs + " мс)"),
+          action: (bc) => {
+              let sub = dialogs.select(bc + " › Добивание киркой", [
+                  "✋ Способ: " + (config.farmFinishMode === "HOLD" ? "Удержание (быстро)" : "Серия ударов"),
+                  "⏳ Длительность удержания кирки: " + config.farmFinishHoldMs + " мс",
+                  "🔨 Число ударов (если серия): " + config.farmFinishFixedTaps + " шт.",
+                  "⚡ Пауза между ударами (если серия): " + config.farmFinishTapDelayMs + " мс",
+                  "⬅ Назад"
+              ]);
+              if (sub === 0) { config.farmFinishMode = (config.farmFinishMode === "HOLD") ? "TAPS" : "HOLD"; Storage.syncActiveConfig(); }
+              else if (sub === 1) promptInt(bc, "Удержание кирки (мс, 50–1500)", "farmFinishHoldMs", 50, 1500);
+              else if (sub === 2) promptInt(bc, "Сколько ударов делать (1–30)", "farmFinishFixedTaps", 1, 30);
+              else if (sub === 3) promptInt(bc, "Пауза между ударами (мс, 0–300)", "farmFinishTapDelayMs", 0, 300);
+          } },
 
         { cat: "CHARGE", kw: "черри цель battery gem d20", label: () => "🍒 Цель Cherry Bomb: " + cherryLabel(),
           action: (bc) => {
@@ -1898,7 +2069,7 @@ const Menus = (function() {
           } },
         { cat: "CHARGE", kw: "комбо повторов связка", label: () => "🔁 Повторов комбо: " + config.comboRepeats + " раз",
           action: (bc) => promptInt(bc, "Повторов Cherry → Цель → D20", "comboRepeats", 1) },
-        { cat: "CHARGE", kw: "конструктор состав бомб gem infinity d20 магнит", label: () => "🧩 Конструктор бомб и магнита (Magnet: " + config.magnetClicks + ")",
+        { cat: "CHARGE", kw: "конструктор состав бомб gem infinity d20 магнит зажатие огонь", label: () => "🧩 Конструктор бомб и магнита (Magnet: " + config.magnetClicks + ")",
           action: (bc) => openChargeConstructor(bc) },
         { cat: "CHARGE", kw: "выстрелов задержка кликов темп", label: () => "🎯 Выстрелов: " + config.shotsPerBomb + " | Задержка: " + config.clickDelay + " мс",
           action: (bc) => {
@@ -1908,7 +2079,7 @@ const Menus = (function() {
                   "⬅ Назад"
               ]);
               if (sub === 0) promptInt(bc, "Выстрелов на бомбу", "shotsPerBomb", 1);
-              else if (sub === 1) promptInt(bc, "Задержка кликов (мс)", "clickDelay", 30);
+              else if (sub === 1) promptInt(bc, "Задержка кликов (мс)", "clickDelay", 20);
           } },
         { cat: "CHARGE", kw: "авто цикл минут фарма сброс", label: () => "⏳ Авто-цикл: " + config.autoFarmMinutes + " мин Фарма → " + config.autoChargeCycles + " Зарядк.",
           action: (bc) => {
@@ -1916,6 +2087,28 @@ const Menus = (function() {
                   promptInt(bc, "Циклов Зарядки за сброс", "autoChargeCycles", 1);
               }
           } },
+
+        { cat: "HOLD", kw: "удержание цель шахта кирка огонь своя точка престиж dwarf", label: () => "🎯 Цель удержания: " + holdTargetLabel(),
+          action: (bc) => {
+              let targets = ["MINE", "FIRE", "CUSTOM"];
+              let tc = dialogs.select(bc + " › Цель удержания", ["⛏ Центр шахты (копание / Auto-Prestige)", "🔥 Кнопка огня", "📍 Своя точка (X, Y)"]);
+              if (tc >= 0) {
+                  config.holdTarget = targets[tc];
+                  Storage.syncActiveConfig();
+                  if (config.holdTarget === "CUSTOM") {
+                      if (promptInt(bc, "Координата X (0–" + SCREEN_W + ")", "holdCustomX", 0, SCREEN_W)) {
+                          promptInt(bc, "Координата Y (0–" + SCREEN_H + ")", "holdCustomY", 0, SCREEN_H);
+                      }
+                  }
+                  Hud.updateTelemetry();
+              }
+          } },
+        { cat: "HOLD", kw: "удержание способ зажатие серия клики", label: () => "👆 Способ: " + (config.holdMethod === "HOLD" ? "Зажатие (press)" : "Серия нажатий"),
+          action: () => { config.holdMethod = (config.holdMethod === "HOLD") ? "TAPS" : "HOLD"; Storage.syncActiveConfig(); Hud.updateTelemetry(); } },
+        { cat: "HOLD", kw: "удержание длительность мс", label: () => "⏳ Длительность зажатия: " + config.holdDurationMs + " мс",
+          action: (bc) => promptInt(bc, "Сколько держать палец (мс, 100–10000)", "holdDurationMs", 100, 10000) },
+        { cat: "HOLD", kw: "удержание пауза интервал между", label: () => "⏱ Пауза между зажатиями/кликами: " + config.holdGapMs + " мс",
+          action: (bc) => promptInt(bc, "Пауза между повторами (мс, 0–3000)", "holdGapMs", 0, 3000) },
 
         { cat: "EVENT", kw: "ивент руды собирать", label: () => "⛏ Собирать руды на поле: " + (config.eventCollectOres ? "ВКЛ" : "ВЫКЛ"),
           action: () => toggleKey("eventCollectOres") },
@@ -1940,11 +2133,33 @@ const Menus = (function() {
               toggleKey("autoLootbugEnabled");
               if (config.autoLootbugEnabled) promptInt(bc, "Интервал проверки жука (сек)", "lootbugCheckIntervalSec", 5);
           } },
-        { cat: "SMART", kw: "жуки buy checked гемы покупка", label: () => "💎 Нажимать Buy Checked: " + (config.lootbugBuyChecked ? "ВКЛ" : "ВЫКЛ"),
-          action: () => toggleKey("lootbugBuyChecked") },
+        { cat: "SMART", kw: "жуки buy checked гемы покупка попытки", label: () => "💎 Buy Checked: " + (config.lootbugBuyChecked ? "ВКЛ (" + config.lootbugBuyRetries + " поп.)" : "ВЫКЛ"),
+          action: (bc) => {
+              let sub = dialogs.select(bc + " › Покупка у жука", [
+                  "Нажимать Buy Checked: " + (config.lootbugBuyChecked ? "ВКЛ" : "ВЫКЛ"),
+                  "Попыток при перекрытии: " + config.lootbugBuyRetries,
+                  "⬅ Назад"
+              ]);
+              if (sub === 0) toggleKey("lootbugBuyChecked");
+              else if (sub === 1) promptInt(bc, "Попыток нажатия Buy Checked (1–5)", "lootbugBuyRetries", 1, 5);
+          } },
 
         { cat: "SCREEN", kw: "вид интерфейс панель боковая верхняя вырез", label: () => "🪟 Вид панели: " + (state.hudStyle === "SIDE" ? "Боковая плитка" : "Верхняя с вырезом"),
           action: () => Hud.setHudStyle(state.hudStyle === "SIDE" ? "TOP" : "SIDE") },
+        { cat: "SCREEN", kw: "треугольный разброс антидетект живой клик нажатие", label: () => "🎲 Живой разброс: " + (config.humanizeEnabled ? "ВКЛ (±" + config.humanizeVariancePct + "%, " + config.tapHoldMs + "мс)" : "ВЫКЛ"),
+          action: (bc) => {
+              let sub = dialogs.select(bc + " › Живой разброс кликов", [
+                  "Треугольный разброс: " + (config.humanizeEnabled ? "ВКЛ" : "ВЫКЛ"),
+                  "Разброс времени (±%): " + config.humanizeVariancePct + "%",
+                  "Базовое удержание (обычн. клики, 0=click): " + config.tapHoldMs + " мс",
+                  "Разброс координат (±px): " + config.tapJitterPx + " px",
+                  "⬅ Назад"
+              ]);
+              if (sub === 0) toggleKey("humanizeEnabled");
+              else if (sub === 1) promptInt(bc, "Разброс времени (%, 0–60)", "humanizeVariancePct", 0, 60);
+              else if (sub === 2) promptInt(bc, "Длительность обычного нажатия (мс, 0 = click)", "tapHoldMs", 0, 200);
+              else if (sub === 3) promptInt(bc, "Разброс координат (px, 0–12)", "tapJitterPx", 0, 12);
+          } },
         { cat: "SCREEN", kw: "шторка олед затемнение oled", label: () => "🌑 OLED-шторка: " + (config.oledCurtainEnabled ? "ВКЛ (" + config.oledCurtainOpacity + "%)" : "ВЫКЛ"),
           action: () => { toggleKey("oledCurtainEnabled"); Hud.updateCurtainBtn(); } },
         { cat: "SCREEN", kw: "плотность прозрачность шторки", label: () => "🌗 Плотность шторки: " + config.oledCurtainOpacity + "%",
@@ -2092,16 +2307,16 @@ const Menus = (function() {
             let h = s.activeMs / 3600000;
             let r = (n) => Math.round(n / h);
             rateBlock = "\n\n--- Скорость (в час) ---\n💣" + r(s.farmThrows) + "/ч (⛏" + r(s.farmFinished) + "/ч) ⚡" + r(s.chargeCycles) + "/ч" +
-                "\n🎄" + r(s.eventOres) + "/ч | 🪲" + r(s.lootbugs) + "/ч 🎁" + r(s.freebies) + "/ч";
+                "\n🎄" + r(s.eventOres) + "/ч | ✋" + r(s.holdCycles) + "/ч | 🪲" + r(s.lootbugs) + "/ч 🎁" + r(s.freebies) + "/ч";
         }
         return "📌 Профиль: " + Storage.getActiveProfile().name +
             "\n\n--- Текущая сессия ---\n⏱ " + formatDuration(s.activeMs / 1000) +
             " | 💣" + s.farmThrows + " (⛏" + s.farmFinished + ") ⚡" + s.chargeCycles +
-            "\n🎄" + s.eventOres + " | 🪲" + s.lootbugs + " 🎁" + s.freebies +
+            "\n🎄" + s.eventOres + " | ✋" + s.holdCycles + " | 🪲" + s.lootbugs + " 🎁" + s.freebies +
             rateBlock +
             "\n\n--- За всё время ---\n⏱ " + formatDuration(l.totalMs / 1000) +
             " | 💣" + l.farmThrows + " (⛏" + l.farmFinished + ") ⚡" + l.chargeCycles +
-            "\n🎄" + l.eventOres + " | 🪲" + l.lootbugs + " 🎁" + l.freebies;
+            "\n🎄" + l.eventOres + " | ✋" + l.holdCycles + " | 🪲" + l.lootbugs + " 🎁" + l.freebies;
     }
 
     function activateProfile(prof) {
@@ -2128,8 +2343,8 @@ const Menus = (function() {
             if (c === -1 || c === 7) break;
             if (c === 0) { activateProfile(prof); break; }
             else if (c === 1) {
-                let modes = ["FARM", "CHARGE", "AUTO", "EVENT"];
-                let mc = dialogs.select(bc + " › Стартовый режим", ["💣 Фарм", "⚡ Зарядка", "🔄 Авто-цикл", "🎄 Ивент"]);
+                let modes = ["FARM", "CHARGE", "AUTO", "EVENT", "HOLD"];
+                let mc = dialogs.select(bc + " › Стартовый режим", ["💣 Фарм", "⚡ Зарядка", "🔄 Авто-цикл", "🎄 Ивент", "✋ Удержание"]);
                 if (mc >= 0) {
                     prof.mode = modes[mc];
                     Storage.saveProfiles();
@@ -2240,25 +2455,27 @@ const Menus = (function() {
             let c = dialogs.select(rootBc, [
                 "🔍 Быстрый поиск настройки...",
                 "🎛 Профили (сейчас: " + Storage.getActiveProfile().name + ")",
-                "💣 Фарм (кирка и паузы)",
+                "💣 Фарм (скорость и кирка)",
                 "⚡ Зарядка и Авто-цикл",
+                "✋ Режим удержания (" + holdTargetLabel() + ")",
                 "🎄 Ивент (руды)",
                 "🎁 Freebies и Жуки",
-                "🛡 Экран, OLED, Панель и Сон",
+                "🛡 Экран, OLED, Разброс и Сон",
                 "🧪 Отладка и тест зон" + (state.debugOverlayEnabled ? " [ВКЛ]" : ""),
                 "📊 Статистика и Сброс",
                 "✅ Закрыть"
             ]);
-            if (c === -1 || c === 9) break;
+            if (c === -1 || c === 10) break;
             if (c === 0) openSearch();
             else if (c === 1) openProfilesBody(true);
             else if (c === 2) openCategory("FARM", "⚙ Настройки › 💣 Фарм", "Настройки");
             else if (c === 3) openCategory("CHARGE", "⚙ Настройки › ⚡ Зарядка и Авто", "Настройки");
-            else if (c === 4) openCategory("EVENT", "⚙ Настройки › 🎄 Ивент", "Настройки");
-            else if (c === 5) openCategory("SMART", "⚙ Настройки › 🎁 Freebies и Жуки", "Настройки");
-            else if (c === 6) openCategory("SCREEN", "⚙ Настройки › 🛡 Экран, OLED и Панель", "Настройки");
-            else if (c === 7) openDebugMenu();
-            else if (c === 8) openStats();
+            else if (c === 4) openCategory("HOLD", "⚙ Настройки › ✋ Режим удержания", "Настройки");
+            else if (c === 5) openCategory("EVENT", "⚙ Настройки › 🎄 Ивент", "Настройки");
+            else if (c === 6) openCategory("SMART", "⚙ Настройки › 🎁 Freebies и Жуки", "Настройки");
+            else if (c === 7) openCategory("SCREEN", "⚙ Настройки › 🛡 Экран, OLED и Разброс", "Настройки");
+            else if (c === 8) openDebugMenu();
+            else if (c === 9) openStats();
         }
     }
 
@@ -2299,7 +2516,7 @@ function quickCurtainToggle() {
 }
 
 function quickModeCycle() {
-    const order = ["FARM", "CHARGE", "AUTO", "EVENT"];
+    const order = ["FARM", "CHARGE", "AUTO", "EVENT", "HOLD"];
     let next = order[(order.indexOf(state.currentMode) + 1) % order.length];
     Engine.switchMode(next, true);
 }
@@ -2357,7 +2574,7 @@ Hud.updateModeBtn();
 Engine.setPaused(true);
 toast("авто бомбы " + APP_VERSION + " готовы (на паузе).");
 
-// Поток телеметрии, затемнения панели, сна и батареи (1 раз/сек)
+// Поток телеметрии, затемнения панели, сна, игры и батареи (1 раз/сек)
 threads.start(function() {
     let lastTick = Date.now();
     while (true) {
@@ -2365,6 +2582,9 @@ threads.start(function() {
             sleep(1000);
             let now = Date.now(), delta = now - lastTick;
             lastTick = now;
+            if (state.isPaused) continue;
+
+            Engine.isGameForeground(true, true);
             if (state.isPaused) continue;
 
             Hud.syncDim();
@@ -2429,7 +2649,7 @@ threads.start(function() {
     while (true) {
         try {
             if (state.isPaused) { sleep(200); continue; }
-            if (!Engine.isGameForeground(true)) { sleep(300); continue; }
+            if (!Engine.isGameForeground(true, true)) { sleep(300); continue; }
 
             if (state.currentMode === "EVENT") {
                 if (state.eventHybridPhase === "EVENT") {
@@ -2441,7 +2661,7 @@ threads.start(function() {
                         state.lastFireSyncCheck = 0;
                         toast("💣 Выход из Ивента для сброса бомб");
                         Runners.exitEvent();
-                        Runners.runUnifiedCheck(null, config.autoLootbugEnabled, false, false);
+                        Runners.runUnifiedCheck(null, config.autoLootbugEnabled, false, false, true);
                         Hud.updateTelemetry();
                     }
                 } else {
@@ -2450,7 +2670,7 @@ threads.start(function() {
                         state.eventHybridPhase = "EVENT";
                         state.eventElapsedMs = 0;
                         state.eventChargeDone = 0;
-                        Runners.runUnifiedCheck(null, config.autoLootbugEnabled, false, false);
+                        Runners.runUnifiedCheck(null, config.autoLootbugEnabled, false, false, false);
                         toast("🎄 Возврат в Ивент");
                     }
                     Hud.updateTelemetry();
@@ -2458,7 +2678,9 @@ threads.start(function() {
                 continue;
             }
 
-            if (state.currentMode === "FARM") {
+            if (state.currentMode === "HOLD") {
+                Runners.runHoldStep();
+            } else if (state.currentMode === "FARM") {
                 Runners.runFarmStep();
             } else if (state.currentMode === "CHARGE") {
                 Runners.runChargeCycle();
